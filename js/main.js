@@ -65,13 +65,25 @@
     }
   });
 
-  // controles táctiles
-  // solo en pantallas táctiles de verdad: una notebook con dedos sigue usando teclado
-  const isTouch = /touch=1/.test(location.search) ||
-    (!/touch=0/.test(location.search) && matchMedia('(pointer: coarse)').matches);
-  if (isTouch) {
-    document.body.classList.add('touch');
-    resize();
+  // controles táctiles: el modo móvil se detecta solo
+  const forceOff = /touch=0/.test(location.search);
+  const forceOn = /touch=1/.test(location.search);
+  const isPhone = () => /Android|iPhone|iPad|iPod|Mobile|Windows Phone|Silk|Kindle|Opera Mini/i.test(navigator.userAgent) ||
+    (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const wantTouch = () => forceOn || (!forceOff && (
+    matchMedia('(pointer: coarse)').matches ||
+    matchMedia('(any-pointer: coarse)').matches ||
+    (navigator.maxTouchPoints > 0 && matchMedia('(max-width: 1024px)').matches) ||
+    isPhone()));
+  let touchBound = false;
+  const applyTouch = () => {
+    if (!wantTouch()) return;
+    if (!document.body.classList.contains('touch')) {
+      document.body.classList.add('touch');
+      resize();
+    }
+    if (touchBound) return;
+    touchBound = true;
     // en los menús: tocar el lienzo elige y deslizar mueve la selección
     const tap = (code, holdMs) => {
       window.dispatchEvent(new KeyboardEvent('keydown', { code }));
@@ -86,7 +98,12 @@
       else if (Math.abs(dx) > 28 && Math.abs(dx) > Math.abs(dy)) tap(dx < 0 ? 'ArrowLeft' : 'ArrowRight', 120);
       else tap('Enter');
     });
-  }
+  };
+  applyTouch();
+  // si el teléfono informa mal al cargar, se corrige al girar o al primer toque
+  window.addEventListener('resize', applyTouch);
+  window.addEventListener('orientationchange', applyTouch);
+  window.addEventListener('pointerdown', applyTouch, { once: true });
 
   const pad = document.getElementById('touch');
   if (pad) {
