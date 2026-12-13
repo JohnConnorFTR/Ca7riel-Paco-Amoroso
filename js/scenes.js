@@ -542,14 +542,15 @@
       Net.onReady = () => {
         if (this.launching) return;
         this.launching = true;
-        // la sala queda abierta: la escena de juego se encarga de cerrarla
         Net.joined = true;
         this.msg = '';
         this.hideOverlays();
         this.step = 'host';
         this.status = 'CONECTADO — ARRANCANDO...';
         G.Audio.sfx('unlock');
-        setTimeout(() => { if (this.launching) G.game.go('play', { level: 0, online: true }); }, 550);
+        // Auto-host: la negociación ya terminó en net.js (role fijado, sin carteles).
+        // La partida online siempre arranca desde cero en la Zona I.
+        setTimeout(() => { if (this.launching) Net.startMatch(); }, 550);
       };
       Net.onData = null;
       G.Audio.playMusic('title');

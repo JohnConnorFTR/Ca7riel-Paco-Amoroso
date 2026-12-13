@@ -95,7 +95,10 @@
   });
 
   // el teclado solo responde si la página tiene el foco: se lo damos al tocar
-  document.addEventListener('pointerdown', () => {
+  // nunca se lo quitamos al cuadro de código online: le robaría el foco y el buscador lo congelaría
+  document.addEventListener('pointerdown', (e) => {
+    if (e.target && e.target.id === 'netcode') return;
+    if (!this.scene && document.activeElement && document.activeElement.id === 'netcode') return;
     window.focus();
     canvas.focus();
   }, { passive: true });

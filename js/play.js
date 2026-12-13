@@ -78,6 +78,7 @@
             // de a 2: el jefe resiste el doble
             e.hp = e.hp * 2; e.maxHp = e.maxHp * 2;
           }
+          e._id = this.enemies.length;
           if (this.def.bossName) e.bossName = this.def.bossName;
           this.enemies.push(e);
           if (s.type === 'B' || s.type === 'C' || s.type === 'Z' || s.type === 'A') this.boss = e;
@@ -531,9 +532,10 @@
         if (e.dead) {
           if (!e._rewarded) { e._rewarded = true; p.luz += (e.luz || 0); }
         } else {
-          // lejos de cámara no actualiza: ahorra CPU en móviles
+          // en online se actualiza siempre: el host lo persigue también si el guest está lejos
+          // (el salto solo abre paso en solitario, donde la cámara es la única referencia)
           const nearCam = e.x > this.cam.x - 320 && e.x < this.cam.x + G.W + 320 && e.y > this.cam.y - 240 && e.y < this.cam.y + G.H + 240;
-          if (nearCam || e.kind === 'boss') e.update(w, p, this.particles, this);
+          if (nearCam || e.kind === 'boss' || this.online) e.update(w, p, this.particles, this);
         }
       });
 
@@ -951,8 +953,8 @@
       }
       if (m.t === 'atk') { if (this.isHost) this.partnerAttack(m); return; }
       if (m.t === 'clear') {
-        // el host confirmó que los dos están en el portal: se gana juntos
-        if (!this.isHost && this.state === 'play') {
+        // el host de simulación confirmó que los dos están en el portal: se gana juntos
+        if (G.Net.role !== 'host' && this.state === 'play') {
           this.state = 'clear'; this.stateT = 0;
           if (this.deaths === 0) this.player.luz += 5;
           G.Audio.sfx('portal');
@@ -961,10 +963,11 @@
         return;
       }
       if (m.t === 'finish') {
-        if (!this.isHost) {
-          this.saveGuestProgress();
-          this.keepNet = true; G.game.go('ending', { luz: m.luz || 0 });
-        }
+        // El host que cerró la zona manda el token. Cada equipo lo aplica una sola vez.
+        // No depende del rol: el nuevo host (que espera en 'clear') tampoco lo ignora.
+        // El emisor ya entró por finishLevel(); solo el receptor aplica acá.
+        if (G.Net && G.Net.applyTransition && !G.Net.applyTransition(m.token)) return;
+        { this.saveGuestProgress(); this.keepNet = true; G.game.go('ending', { luz: m.luz || 0 }); }
         return;
       }
       if (m.t === 'portaladd') {
@@ -974,7 +977,10 @@
         return;
       }
       if (m.t === 'level') {
-        if (!this.isHost) { this.saveGuestProgress(); this.keepNet = true; G.game.go('play', { level: G.clamp(m.level || 0, 0, G.Levels.count - 1), online: true }); }
+        // El host que cerró la zona manda el token. Cada equipo lo aplica una sola vez.
+        // No depende del rol: el nuevo host (que espera en 'clear') tampoco lo ignora.
+        if (G.Net && G.Net.applyTransition && !G.Net.applyTransition(m.token)) return;
+        { this.saveGuestProgress(); this.keepNet = true; G.game.go('play', { level: G.clamp(m.level || 0, 0, G.Levels.count - 1), online: true }); }
         return;
       }
       if (m.t === 'restart' && this.isHost) {
@@ -1054,12 +1060,20 @@
         rp.dead = !!m.h.dead;
       }
       if (m.en) {
-        for (let i = 0; i < this.enemies.length && i < m.en.length; i++) {
-          const e = this.enemies[i], a = m.en[i];
-          e.x = a[0]; e.y = a[1]; e.hp = a[2]; e.dead = !!a[3];
+        const byId = new Map();
+        this.enemies.forEach((e) => { if (e._id !== undefined) byId.set(e._id, e); });
+        m.en.forEach((a) => {
+          const e = byId.get(a[0]);
+          if (!e) return;
+          e.x = a[1]; e.y = a[2]; e.hp = a[3]; e.dead = !!a[4];
           e.t = (e.t || 0) + 1;
-        }
-        this.enemies = this.enemies.filter((e) => !(e.dead && e.kind !== 'boss'));
+        });
+        // un enemigo que dejó de venir en el snapshot ya murió en el host: se borra acá
+        const aliveIds = new Set(m.en.map((a) => a[0]));
+        this.enemies = this.enemies.filter((e) => aliveIds.has(e._id) && !(e.dead && e.kind !== 'boss'));
+      }
+      if (m.pop && m.pop.length) {
+        m.pop.forEach((pp) => this.addPopup(pp.x, pp.y, pp.text, pp.color));
       }
       if (m.pick) {
         this.pickups.forEach((k, i) => { if (m.pick[i] === '1') k.taken = true; });
@@ -1134,6 +1148,9 @@
           this.remotePapota = Math.min(100, (this.remotePapota || 0) + 10);
           G.game.hitstop = 3;
           this.addPopup(e.x + e.w / 2, e.y - 6, '-' + dmg, '#ffe08a');
+          // guarda la leyenda para mandarla al cliente en el proximo snapshot
+          if (!this._pendingPops) this._pendingPops = [];
+          this._pendingPops.push({ x: Math.round(e.x + e.w / 2), y: Math.round(e.y - 6), text: '-' + dmg, color: '#ffe08a' });
         }
       });
       this.breakTiles(box, rp);
@@ -1288,7 +1305,9 @@
       this.netAcc++;
       if (this.netAcc >= 2) {
         this.netAcc = 0;
-        const en = this.enemies.map((e) => [Math.round(e.x * 10) / 10, Math.round(e.y * 10) / 10, Math.round(e.hp), e.dead ? 1 : 0]);
+        const en = this.enemies.filter((e) => !(e.dead && e.kind !== 'boss')).map((e) => [e._id || 0, Math.round(e.x * 10) / 10, Math.round(e.y * 10) / 10, Math.round(e.hp), e.dead ? 1 : 0]);
+        // leyendas del daño del invitado: el host las manda y el cliente las muestra
+        const pop = this._pendingPops || []; this._pendingPops = [];
         const pick = this.pickups.map((k) => (k.taken ? '1' : '0')).join('');
         const tiles = this.tileDirty || {};
         this.tileDirty = {};
@@ -1296,7 +1315,7 @@
           t: 's',
           h: { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, dir: p.dir, ci: p.ci, vx: p.vx, vy: p.vy, onGround: p.onGround, attackTimer: p.attackTimer, atkDir: p.atkDir, weapon: p.atkWeapon, papotaTimer: p.papotaTimer, hp: p.hp, dead: p.dead, iframes: p.iframes, pin: this.hostInPortal ? 1 : 0, cp: [Math.round(this.spawnPoint.x), Math.round(this.spawnPoint.y)] },
           g: { hp: this.remoteHp, dead: this.remoteDead, x: rp.x, y: rp.y, papota: this.remotePapota || 0 },
-          en: en, pick: pick, tiles: tiles
+          en: en, pick: pick, tiles: tiles, pop: pop
         });
       }
     },
@@ -1656,14 +1675,32 @@
         // online: la siguiente zona arranca con los dos y sin cortar la sala
         G.Save.write();
         this.keepNet = true;
-        if (this.levelIndex >= G.Levels.count - 1) {
-          if (G.Net) G.Net.send({ t: 'finish', luz: luz });
-          G.game.go('ending', { luz: luz });
-        } else {
-          const nextLevel = Math.min(this.levelIndex + 1, G.Levels.count - 1);
-          if (G.Net) G.Net.send({ t: 'level', level: nextLevel });
-          G.game.go('play', { level: nextLevel, online: true });
+        const nextLevel = Math.min(this.levelIndex + 1, G.Levels.count - 1);
+        const isLast = this.levelIndex >= G.Levels.count - 1;
+        // Un token por transición. Cada equipo lo aplica una sola vez (applyTransition).
+        const token = (G.Net && G.Net.newTransToken) ? G.Net.newTransToken(this.levelIndex) : ('z' + this.levelIndex + '-' + Math.floor(Math.random() * 1e9));
+        const enterNext = () => {
+          if (isLast) { G.game.go('ending', { luz: luz }); }
+          else G.game.go('play', { level: nextLevel, online: true });
+        };
+        const sendStep = () => {
+          if (G.Net) G.Net.send(isLast ? { t: 'finish', luz: luz, token: token } : { t: 'level', level: nextLevel, token: token });
+          enterNext();
+        };
+        // Auto-host (punto 3): si soy el host de simulación y mi FPS promedio cayó
+        // bajo 45, re-negocio antes de cargar la siguiente zona (nunca en la pelea).
+        // Si el rol cambia, igual mando el mensaje: el nuevo host lo acepta por token.
+        const slowHost = this.isHost && (G.fps || 60) < 45;
+        if (slowHost && G.Net && G.Net.renegotiate) {
+          if (!this._transLock) {
+            this._transLock = true;
+            G.Net.renegotiate(() => { sendStep(); });
+          }
+          return;
         }
+        // Re-entré como nuevo host y recibo 'level'/'finish': netData ya me pone en la
+        // siguiente zona aplicando el token una sola vez, sin pasar por acá.
+        sendStep();
         return;
       }
       if (this.levelIndex >= G.Levels.count - 1) { G.Save.data.finished = true; G.Save.write(); G.game.go('ending', { luz: luz }); return; }
