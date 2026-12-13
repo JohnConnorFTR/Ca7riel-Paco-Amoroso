@@ -119,6 +119,7 @@
     this.hasBass = false;
     this.cfg = CHARS[0];
     this.swapCd = 0;
+    this.lockChar = -1;
     this.swapped = false;
     this.onGround = false; this.onCeil = false;
     this.animT = 0; this.frame = 0;
@@ -175,7 +176,6 @@
     }
     if (this.dashTapT > 0) this.dashTapT--;
     this.swapped = false;
-    this.swapBlocked = false;
     this.superRequested = false;
 
     if (this.dead) {
@@ -195,19 +195,18 @@
     if (swapDir !== 0 && this.swapCd <= 0) {
       const maxChar = (G.Save && G.Save.data && G.Save.data.hasBeto) ? 3 : 2;
       // personajes que el compañero ya tiene (solo en partida online)
-      const locked = (this.lockChars && this.lockChars.length) ? this.lockChars : null;
+      const locked = (typeof this.lockChar === 'number') ? this.lockChar : -1;
       let next = this.ci;
-      if (locked) {
+      if (locked >= 0) {
         // se busca el primero libre en la dirección elegida
         for (let i = 1; i <= maxChar; i++) {
           const cand = (this.ci + swapDir * i + maxChar * 2) % maxChar;
-          if (locked.indexOf(cand) < 0) { next = cand; break; }
+          if (cand !== locked) { next = cand; break; }
         }
       } else next = (this.ci + swapDir + maxChar) % maxChar;
       if (next === this.ci) {
         // el compañero ya tiene ese personaje: no se puede repetir
         this.swapCd = 14;
-        this.swapBlocked = true;
         G.Audio.sfx('back');
       } else {
         this.ci = next;

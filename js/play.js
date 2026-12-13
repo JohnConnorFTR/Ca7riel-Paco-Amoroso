@@ -733,8 +733,10 @@
         else {
           // online: nunca hay pantalla de derrota, siempre vuelven los dos
           const partnerUp = this.partner && !this.remoteDead;
-          if (partnerUp) { if (p.deadT > 150) this.coopReviveSelf(); }
-          else if (p.deadT > 200) this.coopRespawnBoth();
+          if (partnerUp) {
+            if (p.deadT > 150) this.coopReviveSelf();
+          }
+          // si caen los dos, coopRespawnBoth lo dispara coopHostTick (host) y el invitado espera 'cooprespawn'
         }
       }
     },
@@ -796,8 +798,6 @@
       rp.animT = (rp.animT || 0) + 1;
     },
 
-    partnerAlive() { return !!(this.partner && !this.remoteDead); },
-
     /* Online: si caen los dos, vuelven los dos al último suelo seguro. */
     coopRespawnBoth() {
       const p = this.player, rp = this.partner;
@@ -833,7 +833,20 @@
 
     netData(m) {
       if (!this.online || !m) return;
-      if (m.t === 'p') { if (this.isHost) this.remote = m; return; }
+      if (m.t === 'p') {
+        if (!this.isHost) return;
+        // tras revivir solo se acepta un paquete vivo: el viejo sigue diciendo hp=0 por un rato
+        if (this._reviveHold) {
+          this._reviveHoldT = (this._reviveHoldT || 0) + 1;
+          if (m.dead || (typeof m.hp === 'number' && m.hp <= 0)) {
+            // si nunca llega vivo (volvió a morir), se sale del hold para no quedar trabado
+            if (this._reviveHoldT > 300) this._reviveHold = false;
+            return;
+          }
+          this._reviveHold = false;
+        }
+        this.remote = m; return;
+      }
       if (m.t === 'atk') { if (this.isHost) this.partnerAttack(m); return; }
       if (m.t === 'level') {
         if (!this.isHost) G.game.go('play', { level: G.clamp(m.level || 0, 0, G.Levels.count - 1), online: true });
@@ -848,21 +861,17 @@
         }
         return;
       }
-      if (m.t === 'revive') {
-        const p = this.player;
-        p.dead = false; p.deadT = 0; p.hp = Math.max(1, m.hp || 1);
-        p.x = m.x; p.y = m.y; p.vx = 0; p.vy = 0; p.iframes = 110;
-        this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 18, '#9be6a0', 2.2, { grav: -0.02 });
-        this.dialogue('¡VOLVISTE CON 1 CORAZÓN!', 100);
-        return;
-      }
-      if (m.t === 'cooprespawn') {
+      if (m.t === 'revive' || m.t === 'cooprespawn') {
         if (this.isHost) return;
         const p = this.player;
+        const both = m.t === 'cooprespawn';
         p.dead = false; p.deadT = 0; p.hp = Math.max(1, m.hp || 1);
-        p.x = m.x; p.y = m.y; p.vx = 0; p.vy = 0; p.iframes = 130;
-        this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 20, '#8fd0ff', 2.4, { grav: -0.02 });
-        this.dialogue('¡VUELVAN A LA CARGA!', 110);
+        p.x = m.x; p.y = m.y; p.vx = 0; p.vy = 0; p.iframes = both ? 130 : 110;
+        // un snapshot viejo puede llegar despues y decir hp=0: se ignora hasta ver uno vivo (igual que del lado host)
+        this._guestHold = true;
+        this._guestHoldT = 0;
+        this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, both ? 20 : 18, both ? '#8fd0ff' : '#9be6a0', 2.2, { grav: -0.02 });
+        this.dialogue(both ? '¡VUELVAN A LA CARGA!' : '¡VOLVISTE CON 1 CORAZÓN!', both ? 110 : 100);
         return;
       }
       if (m.t !== 's' || this.isHost) return;
@@ -904,6 +913,14 @@
       if (m.g) {
         const p = this.player;
         const wasDead = p.dead;
+        // hold del invitado: tras revivir, un snapshot viejo con g.hp=0/g.dead no re-mata;
+        // se sale solo si nunca llega uno vivo (mismo criterio que _reviveHold del host)
+        if (this._guestHold) {
+          this._guestHoldT = (this._guestHoldT || 0) + 1;
+          if (this._guestHoldT > 300) this._guestHold = false;
+          else if (m.g.dead || (typeof m.g.hp === 'number' && m.g.hp <= 0)) return;
+          else this._guestHold = false;
+        }
         if (typeof m.g.hp === 'number') {
           if (m.g.hp < p.hp) { p.hurtTimer = 18; p.iframes = Math.max(p.iframes, 40); G.game.shake = 0.4; }
           p.hp = m.g.hp;
@@ -925,7 +942,10 @@
     partnerAttack(m) {
       const rp = this.partner;
       if (!rp) return;
-      rp.x = m.x; rp.y = m.y; rp.dir = m.dir || 1;
+      // guardar objetivo en vez de mover rp.x/rp.y directo: si no, el dibujo se teletransporta
+      rp.tx = m.x + (m.vx || 0) * 1.2; rp.ty = m.y + (m.vy || 0) * 1.2;
+      rp.dir = m.dir || 1;
+      rp.vx = m.vx || 0; rp.vy = m.vy || 0;
       rp.atkDir = m.atkDir || 'side';
       rp.atkWeapon = m.weapon || 0;
       rp.ci = (m.ci === 0 || m.ci === 1 || m.ci === 2) ? m.ci : rp.ci;
@@ -967,21 +987,32 @@
         rp.iframes = r.iframes || 0;
         if (typeof r.hp === 'number') this.remoteHp = r.hp;
         rp.dead = !!r.dead || this.remoteHp <= 0;
-        if (rp.dead && !this.remoteDead) { this.remoteDead = true; rp.deadT = 0; this.remoteFallT = 0; this.dialogue('¡TU COMPAÑERO CAYÓ!', 90); }
+        if (rp.dead && !this.remoteDead) {
+          // aviso una sola vez por caída: remoteDead pasa a true acá y vuelve a false al revivir
+          this.remoteDead = true; rp.deadT = 0; this.remoteFallT = 0;
+          this.dialogueText = '¡TU COMPAÑERO CAYÓ!'; this.dialogueT = 90;
+        }
       }
       if (!rp.dead) { this.remoteDead = false; rp.deadT = 0; }
       else {
         rp.deadT = (rp.deadT || 0) + 1;
         this.remoteFallT = (this.remoteFallT || 0) + 1;
-        // 5 segundos caído y vuelve junto al compañero vivo
+        // 3 segundos caído y vuelve junto al compañero vivo; si el host también cayó, vuelven los dos
         if (this.remoteFallT > 180) {
           if (!p.dead) {
             this.remoteHp = 1; this.remoteDead = false; rp.dead = false; rp.deadT = 0;
             this.remoteFallT = 0;
+            rp.tx = p.x; rp.ty = p.y - 4;
             // revive al lado del host
             G.Net.send({ t: 'revive', hp: 1, x: Math.round(p.x), y: Math.round(p.y - 4) });
             this.dialogue('¡TU COMPAÑERO VOLVIÓ!', 90);
-          } else { this.state = 'dead'; this.deadSel = 0; }
+          } else {
+            this.coopRespawnBoth();
+          }
+          // el guest todavía manda paquetes con hp=0: se ignora el paquete viejo hasta que llegue vivo
+          this._reviveHold = true;
+          this._reviveHoldT = 0;
+          this.remote = null;
         }
       }
       // recogibles y portal para el compañero
@@ -1050,8 +1081,8 @@
     syncCharLock() {
       const p = this.player;
       if (!p) return;
-      if (!this.online || !this.partner) { p.lockChars = null; return; }
-      p.lockChars = [this.partner.ci];
+      if (!this.online || !this.partner) { p.lockChar = -1; return; }
+      p.lockChar = this.partner.ci;
       // si los dos cambiaron a la vez, el invitado cede y busca otro libre
       if (!this.isHost && p.ci === this.partner.ci) {
         const maxChar = (G.Save && G.Save.data && G.Save.data.hasBeto) ? 3 : 2;
