@@ -531,7 +531,9 @@
         if (e.dead) {
           if (!e._rewarded) { e._rewarded = true; p.luz += (e.luz || 0); }
         } else {
-          e.update(w, p, this.particles, this);
+          // lejos de cámara no actualiza: ahorra CPU en móviles
+          const nearCam = e.x > this.cam.x - 320 && e.x < this.cam.x + G.W + 320 && e.y > this.cam.y - 240 && e.y < this.cam.y + G.H + 240;
+          if (nearCam || e.kind === 'boss') e.update(w, p, this.particles, this);
         }
       });
 
@@ -1737,7 +1739,7 @@
       ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
       w.drawTiles(ctx, cam);
       this.drawPickups(ctx, cam);
-      this.enemies.forEach((e) => this.drawEnemy(ctx, e));
+      this.enemies.forEach((e) => { if (e.x > cam.x - 64 && e.x < cam.x + G.W + 64 && e.y > cam.y - 64 && e.y < cam.y + G.H + 64) this.drawEnemy(ctx, e); });
       if (!(this.player.dead && this.player.deadT > 200)) this.drawPlayer(ctx);
       if (this.online) this.drawPartner(ctx);
       // indicador de dirección de ataque (↑/↓)
@@ -2172,18 +2174,18 @@
         const ch = G.CHARS[i];
         const active = p.ci === i;
         const x = 8 + i * 56;
-        G.text(ctx, ch.name, x, 44, 7, active ? '#fff3c0' : '#5f5878');
+        G.textCached(ctx, ch.name, x, 44, 7, active ? '#fff3c0' : '#5f5878');
         if (active) {
           ctx.fillStyle = i === 0 ? '#8fd0ff' : (i === 1 ? '#ffd873' : '#5ff5b0');
           ctx.fillRect(x, 53, G.textWidth(ch.name, 7), 1);
         }
       }
-      G.text(ctx, '(Q/W)', 8 + maxChar * 56 + 4, 44, 7, '#8d84ab');
+      G.textCached(ctx, '(Q/W)', 8 + maxChar * 56 + 4, 44, 7, '#8d84ab');
       // arma equipada
       if (p.hasGuitar || p.hasBass) {
         const wname = p.weapon === 1 ? 'GUITARRA' : (p.weapon === 2 ? 'BAJO' : 'PUÑO');
         const wcol = p.weapon === 1 ? '#6ef7ff' : (p.weapon === 2 ? '#ffd34e' : '#ffffff');
-        G.text(ctx, 'INSTRUMENTO: ' + wname, 8, 56, 7, wcol);
+        G.textCached(ctx, 'INSTRUMENTO: ' + wname, 8, 56, 7, wcol);
         const hint = p.hasGuitar && p.hasBass ? 'A/D' : (p.hasGuitar ? 'A' : 'D');
         G.text(ctx, hint, 8 + G.textWidth('INSTRUMENTO: ' + wname, 7) + 4, 56, 7, '#8d84ab');
       }
@@ -2217,7 +2219,7 @@
       ctx.fill();
       ctx.globalAlpha = 1;
       G.text(ctx, ready ? 'AHORA' : 'PULSO', bx, by + 20, 6, ready ? '#ffe08a' : '#8d84ab', 'center');
-      G.textShadow(ctx, this.def.zone + ' · ' + this.def.name, G.W - 8, 9, 8, '#e6dcff', 'right');
+        G.textCached(ctx, this.def.zone + ' · ' + this.def.name, G.W - 8, 9, 8, '#e6dcff', 'right');
       // texto persistente de tutorial (beat/combo) mientras no se completa
       if (this.levelIndex === 0 && this.dialogueT <= 0 && this.state !== 'pause') {
         if (this.beatTutorial && !this.beatTutorialDone) {

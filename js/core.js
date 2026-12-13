@@ -114,6 +114,19 @@
       }
       // marca discreta siempre visible en la esquina inferior derecha
       const netOn = G.Net && G.Net.connected && G.Net.stats;
+      {
+        const fpsLine = 'FPS ' + (G.fps || 0);
+        ctx.save();
+        ctx.font = '7px monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        ctx.globalAlpha = 0.75;
+        ctx.fillStyle = 'rgba(0,0,0,0.85)';
+        ctx.fillText(fpsLine, G.W - 4, G.uiBottom(netOn ? 23 : 16) + 1);
+        ctx.fillStyle = '#a89bd0';
+        ctx.fillText(fpsLine, G.W - 5, G.uiBottom(netOn ? 23 : 16));
+        ctx.restore();
+      }
       if (netOn) {
         const st = G.Net.stats;
         const secs = st.since ? Math.floor((Date.now() - st.since) / 1000) : 0;
@@ -134,7 +147,7 @@
       ctx.globalAlpha = 0.45;
       ctx.translate(G.W - 5, G.uiBottom(7));
       ctx.scale(1, 1);
-      G.textShadow(ctx, 'POWERED BY JOHNCONNOR', 0, 0, 7, '#a89bd0', 'right', 'rgba(0,0,0,0.85)');
+      G.textCached(ctx, 'POWERED BY JOHNCONNOR', -G.textWidth('POWERED BY JOHNCONNOR', 7), 0, 7, '#a89bd0', 'left');
       ctx.restore();
       if (this.fade > 0) {
         ctx.globalAlpha = Math.min(1, this.fade);
@@ -220,6 +233,26 @@
   const ACCENT = { 'Á': 'A', 'É': 'E', 'Í': 'I', 'Ó': 'O', 'Ú': 'U', 'Ü': 'U' };
 
   let font = null;
+  const textCache = new Map();
+  // textos fijos del HUD: se dibujan una sola vez en un lienzo y se pegan cada cuadro
+  G.textCached = function (ctx, str, x, y, size, color, align) {
+    const text = String(str);
+    const key = text + '|' + size + '|' + color;
+    let c = textCache.get(key);
+    if (!c) {
+      const w = G.textWidth(text, size) + 4;
+      c = document.createElement('canvas');
+      c.width = Math.max(1, w); c.height = Math.max(8, (size || 8) + 4);
+      const g = c.getContext('2d');
+      G.textShadow(g, text, 2, 2, size, color, 'left');
+      if (textCache.size > 400) textCache.clear();
+      textCache.set(key, c);
+    }
+    let dx = Math.round(x) - 2;
+    if (align === 'center') dx = Math.round(x - c.width / 2);
+    else if (align === 'right') dx = Math.round(x - c.width) + 2;
+    ctx.drawImage(c, dx, Math.round(y) - 2);
+  };
   function ensureFont() {
     if (font) return font;
     const chars = Object.keys(GL);

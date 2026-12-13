@@ -251,11 +251,16 @@
   const STEP = 1 / 60;
   let acc = 0, last = performance.now();
   let lastInPlay = null;
+  let fpsFrames = 0, fpsTime = 0, fpsValue = 0;
 
   function loop(now) {
     requestAnimationFrame(loop);
+    if (document.hidden) { last = now; acc = 0; return; }
     let dt = (now - last) / 1000;
     last = now;
+    fpsFrames++; fpsTime += dt;
+    if (fpsTime >= 1) { fpsValue = fpsFrames; fpsFrames = 0; fpsTime = 0; }
+    G.fps = fpsValue;
     if (dt > 0.25) dt = 0.25;
     acc += dt;
     let guard = 0;

@@ -200,12 +200,13 @@
         }
       }
     }
-    // decoración
+    // decoración solo en pantalla (coords de mundo)
     const T = G.Sprites.themes[this.theme];
+    const dx0 = cam.x - 20, dx1 = cam.x + G.W + 20, dy0 = cam.y - 20, dy1 = cam.y + G.H + 20;
     for (let i = 0; i < this.decor.length; i++) {
       const d = this.decor[i];
       const x = d.c * TILE, y = d.r * TILE;
-      if (x < -20 || x > G.W + 20 || y < -20 || y > G.H + 20) continue;
+      if (x < dx0 || x > dx1 || y < dy0 || y > dy1) continue;
       if (d.t === 0) {
         ctx.fillStyle = T.top2;
         for (let k = 0; k < 3; k++) ctx.fillRect(x + 3 + k * 3, y - 2 - (k % 2), 1, 3);
