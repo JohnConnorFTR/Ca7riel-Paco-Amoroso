@@ -265,8 +265,9 @@
       G.Audio.sfx(second ? 'dbljump' : 'jump');
       fx.burst(this.x + this.w / 2, this.y + this.h, second ? 10 : 6, second ? '#bfe6ff' : '#d8d0b0', second ? 2.2 : 1.4);
     }
-    // soltar el salto solo recorta el impulso, nunca lo anula: un toque corto igual salta
-    if (!In.held('jump') && this.vy < -6.2 && !this.jumpCut) { this.vy *= 0.72; this.jumpCut = true; }
+    // soltar el salto solo recorta el impulso, nunca lo anula: un toque corto igual salta.
+    // en táctil, un toque de menos de 90 ms cuenta como salto completo (el dedo se levanta solo).
+    if (!In.held('jump') && this.vy < -6.2 && !this.jumpCut && !(In.tapAge && In.tapAge('jump') < 90)) { this.vy *= 0.72; this.jumpCut = true; }
 
     // doble toque de impulso puede activar Modo Papota cuando está cargado
     if (In.pressed('dash')) {
@@ -433,11 +434,11 @@
     this.fleeing = 0;
     this.floatT = Math.random() * 10;
   }
-  Enemy.prototype.hurt = function (dmg, fx) {
+  Enemy.prototype.hurt = function (dmg, fx, weapon) {
     // escudo de frecuencia (jefe final): requiere instrumento correcto
     if (this.shield) {
       const sh = this.shield;
-      const pw = (G.game && G.game.cur && G.game.cur.player) ? G.game.cur.player.weapon : 0;
+      const pw = (typeof weapon === 'number') ? weapon : ((G.game && G.game.cur && G.game.cur.player) ? G.game.cur.player.weapon : 0);
       if (pw === sh) {
         this.shield = null; this.shieldT = 0; this.stunT = 120;
         fx.burst(this.x + this.w / 2, this.y + this.h / 2, 30, sh === 1 ? '#6ef7ff' : '#ffd34e', 4, { glow: true });

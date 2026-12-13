@@ -96,6 +96,8 @@
       p.x = startX; p.y = startY;
       this.player = p;
       this.spawnPoint = { x: startX, y: startY };
+      this.startSpawn = { x: startX, y: startY };
+      this.partnerSpawn = { x: startX, y: startY };
       this.lastSafe = { x: startX, y: startY };
       this.cam = { x: G.clamp(p.x - G.W / 2, 0, Math.max(0, this.world.w - G.W)), y: G.clamp(p.y - 150, 0, Math.max(0, this.world.h - G.H)) };
       this.hints = [
@@ -191,6 +193,7 @@
       const In = G.Input;
       this.time++;
       this.syncCharLock();
+      this.netTickWatch();
       if (this.online && !this.isHost) { this.updateGuest(); return; }
 
       if (In.pressed('pause') || (this.state === 'play' && In.pressed('back'))) {
@@ -393,6 +396,7 @@
         const prLife = isBass ? 90 : 85;
         this.projectiles.push({ x: sx, y: sy, vx: vx, vy: vy, r: prRad, life: prLife, dmg: prDmg, friendly: true, wave: true, color: prCol, pierce: isBass, dir: p.atkDir, waveT: 0 });
         G.Audio.sfx('orb');
+        if (this.online && G.Net) G.Net.send({ t: 'proj', x: sx, y: sy, vx: vx, vy: vy, r: prRad, life: prLife, dmg: prDmg, color: prCol, pierce: isBass, dir: p.atkDir });
       }
       if (p.attackTimer >= cfg.hitFrom && p.attackTimer <= cfg.hitTo && !p.dead) {
         const box = p.attackBox();
@@ -644,15 +648,19 @@
         if (k.type === 'mota') {
           const dx = (p.x + p.w / 2) - (k.x + 6), dy = (p.y + p.h / 2) - (k.y + 6);
           const d = Math.hypot(dx, dy);
-          if (d < 44 && d > 1) { k.x += dx / d * 1.6; k.y += dy / d * 1.6; }
+          // en online las motas no vuelan: si se movieran en el host, los indices de la lista
+          // de recogibles del invitado se desalinearían y el sync marcaría el pickup equivocado
+          if (!this.online && d < 44 && d > 1) { k.x += dx / d * 1.6; k.y += dy / d * 1.6; }
           if (d < 14) {
             k.taken = true; p.luz += 1;
             G.Audio.sfx('coin');
+            this.netSfx('coin');
             this.particles.burst(k.x + 6, k.y + 6, 6, '#ffe9a0', 1.4, { grav: 0 });
           }
         } else if (G.aabb(k, { x: p.x, y: p.y, w: p.w, h: p.h })) {
           if (k.type === 'heart') {
             k.taken = true; p.heal(1);
+            this.netSfx('heart');
             this.particles.burst(k.x + 7, k.y + 6, 10, '#ff8a9a', 1.8);
             this.dialogue('+1 CORAZÓN', 70);
           } else if (k.type === 'farol' && !k.lit) {
@@ -660,6 +668,7 @@
             this.spawnPoint = { x: k.x - 3, y: k.y + 18 - p.h + 8 };
             p.heal(1);
             G.Audio.sfx('checkpoint');
+            this.netSfx('checkpoint');
             this.particles.burst(k.x + 10, k.y + 10, 20, '#ffe08a', 2.4, { grav: -0.02 });
             this.dialogue('CONSOLA ENCENDIDA', 100);
           } else if (k.type === 'vinilo') {
@@ -671,6 +680,7 @@
             G.Save.data.vinilos[this.levelIndex] = true;
             G.Save.write();
             G.Audio.sfx('unlock');
+            this.netSfx('unlock');
             this.particles.burst(k.x + 7, k.y + 7, 24, '#ffd34e', 2.8, { grav: -0.02 });
             this.addPopup(k.x + 7, k.y - 6, '+10 AURA', '#ffd34e');
             this.dialogue('¡VINILO DORADO ENCONTRADO!', 110);
@@ -762,8 +772,10 @@
     netInit(data) {
       const Net = G.Net;
       this.online = !!(data && data.online) && !!Net && Net.connected;
+      this.joined = !!Net.joined;
       this.netLostT = 0;
       this.netLostMsg = '';
+      this._peerSeenT = 0;
       this.netAcc = 0;
       this.remote = null;
       this.remoteDead = false;
@@ -772,6 +784,8 @@
       this.hostInPortal = false;
       this.guestInPortal = false;
       this.portalWaitT = 0;
+      this.partnerSpawn = this.spawnPoint ? { x: this.spawnPoint.x, y: this.spawnPoint.y } : null;
+      this._prevHostAtk = 0;
       if (!this.online) return;
       this.isHost = Net.role === 'host';
       const p = this.player;
@@ -804,6 +818,20 @@
       this.netLostT = 260;
     },
 
+    // sin mensajes del otro jugador por 5 s la partida online termina (igual que si se desconecta el host)
+    netTickWatch() {
+      if (!this.online) return;
+      this._peerSeenT = (this._peerSeenT || 0) + 1;
+      if (this._peerSeenT > 300 && this.online && this.joined) {
+        this.netOffline('SE CORTÓ LA CONEXIÓN CON EL OTRO JUGADOR');
+      }
+    },
+
+    netSeen() { this._peerSeenT = 0; },
+
+    // el host le pide al invitado que reproduzca un sonido (moneda, ataque, etc.)
+    netSfx(name) { if (this.online && this.isHost && G.Net) G.Net.send({ t: 'sfx', n: name }); },
+
     /* El compañero llega a saltos por la red: se mueve suave hacia el último dato. */
     smoothPartner() {
       const rp = this.partner;
@@ -818,23 +846,24 @@
       rp.animT = (rp.animT || 0) + 1;
     },
 
-    /* Online: si caen los dos, vuelven los dos al último suelo seguro. */
+    /* Online: si caen los dos, cada uno vuelve a su propio checkpoint o al inicio. */
     coopRespawnBoth() {
       const p = this.player, rp = this.partner;
-      const spot = this.findSafePos();
-      const put = (pl, x) => {
+      const hs = this.spawnPoint || this.startSpawn;
+      const put = (pl, x, y) => {
         pl.dead = false; pl.deadT = 0; pl.hp = 2; pl.iframes = 130;
         pl.vx = 0; pl.vy = 0;
-        pl.x = x; pl.y = spot.y;
+        pl.x = x; pl.y = y;
       };
-      put(p, spot.x);
+      put(p, hs.x, hs.y);
       this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 20, '#8fd0ff', 2.4, { grav: -0.02 });
       this.state = 'play';
       document.body.classList.remove('paused');
       G.Audio.sfx('unlock');
       this.dialogue('¡VUELVAN A LA CARGA!', 110);
       if (!rp) return;
-      put(rp, spot.x + 18);
+      const gs = this.partnerSpawn || hs;
+      put(rp, gs.x, gs.y);
       rp.tx = rp.x; rp.ty = rp.y;
       this.remoteHp = 2; this.remoteDead = false; this.remoteFallT = 0;
       this.particles.burst(rp.x + rp.w / 2, rp.y + rp.h / 2, 20, '#ffd873', 2.4, { grav: -0.02 });
@@ -842,11 +871,12 @@
     },
 
     coopReviveSelf() {
-      const p = this.player, rp = this.partner;
+      const p = this.player;
       p.dead = false; p.deadT = 0; p.hp = 1; p.iframes = 120;
       p.vx = 0; p.vy = 0;
-      if (rp && rp.y <= this.world.h) { p.x = rp.x; p.y = rp.y - 4; }
-      else { const s = this.findSafePos(); p.x = s.x; p.y = s.y; }
+      // vuelve a su propio checkpoint (o al inicio), no junto al compañero
+      const s = this.spawnPoint || this.startSpawn;
+      p.x = s.x; p.y = s.y;
       this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 18, '#9be6a0', 2.2, { grav: -0.02 });
       G.Audio.sfx('unlock');
       this.dialogue('¡VOLVISTE CON 1 CORAZÓN!', 110);
@@ -867,7 +897,55 @@
           this._reviveHold = false;
         }
         this.guestInPortal = !!m.inPortal;
-        this.remote = m; return;
+        if (m.cp) this.partnerSpawn = { x: m.cp[0], y: m.cp[1] };
+        this.remote = m;
+        this.netSeen();
+        // muerte del invitado: avisar una sola vez al pasar hp 4..0 / dead (antes no se contaba)
+        if (m.dead || (typeof m.hp === 'number' && m.hp <= 0)) {
+          if (!this._guestWasDead) {
+            this._guestWasDead = true;
+            this.remoteHp = 0;
+            this.remoteDead = true;
+            this.remoteFallT = 0;
+            this.remote = null;
+            this.deaths++;
+            G.Audio.sfx('lose');
+            G.game.shake = 0.5;
+            this.dialogue('¡TU COMPAÑERO CAYÓ!', 90);
+            return;
+          }
+        } else if (typeof m.hp === 'number' && m.hp > 0) {
+          this._guestWasDead = false;
+        }
+        return;
+      }
+      if (m.t === 'sfx') { if (!this.isHost) G.Audio.sfx(m.n); return; }
+      if (m.t === 'proj') {
+        // disparo del compañero: se dibuja y suena en esta pantalla
+        if (!this.isHost) {
+          this.projectiles.push({ x: m.x, y: m.y, vx: m.vx, vy: m.vy, r: m.r || 6, life: m.life || 85, dmg: m.dmg || 2, friendly: true, wave: true, color: m.color || '#6ef7ff', pierce: !!m.pierce, dir: m.dir || 'side', waveT: 0, remote: true });
+          G.Audio.sfx('orb');
+        }
+        return;
+      }
+      if (m.t === 'vinilo' && this.isHost) {
+        // el invitado agarro el vinilo: se marca aca (el snapshot lo replica al invitado)
+        const vk = this.pickups.find((k) => k.type === 'vinilo' && Math.round(k.x) === m.x && Math.round(k.y) === m.y);
+        if (vk && !vk.taken) {
+          vk.taken = true;
+          this.gotVinilo = true;
+          if (this.partner) this.partner.luz += 10;
+          this.remoteHp = Math.min((this.partner && this.partner.maxHp) || 4, this.remoteHp + 1);
+          this.remote = null;
+          G.Save.data.vinilos = G.Save.data.vinilos || {};
+          G.Save.data.vinilos[this.levelIndex] = true;
+          G.Save.write();
+          G.Audio.sfx('unlock');
+          this.particles.burst(vk.x + 7, vk.y + 7, 24, '#ffd34e', 2.8, { grav: -0.02 });
+          this.addPopup(vk.x + 7, vk.y - 6, '+10 AURA', '#ffd34e');
+          this.dialogue('¡VINILO DORADO!', 110);
+        }
+        return;
       }
       if (m.t === 'atk') { if (this.isHost) this.partnerAttack(m); return; }
       if (m.t === 'clear') {
@@ -881,7 +959,10 @@
         return;
       }
       if (m.t === 'finish') {
-        if (!this.isHost) { this.keepNet = true; G.game.go('ending', { luz: m.luz || 0 }); }
+        if (!this.isHost) {
+          this.saveGuestProgress();
+          this.keepNet = true; G.game.go('ending', { luz: m.luz || 0 });
+        }
         return;
       }
       if (m.t === 'portaladd') {
@@ -891,7 +972,33 @@
         return;
       }
       if (m.t === 'level') {
-        if (!this.isHost) { this.keepNet = true; G.game.go('play', { level: G.clamp(m.level || 0, 0, G.Levels.count - 1), online: true }); }
+        if (!this.isHost) { this.saveGuestProgress(); this.keepNet = true; G.game.go('play', { level: G.clamp(m.level || 0, 0, G.Levels.count - 1), online: true }); }
+        return;
+      }
+      if (m.t === 'restart' && this.isHost) {
+        // el invitado reinició desde pausa: el host también reinicia la zona con la sala viva
+        this.keepNet = true;
+        if (G.Net) G.Net.send({ t: 'restart' });
+        G.game.go('play', { level: this.levelIndex, online: true });
+        return;
+      }
+      if (m.t === 'restart' && !this.isHost) {
+        // el host reinició: el invitado también, sin cortar la sala
+        this.keepNet = true;
+        G.game.go('play', { level: this.levelIndex, online: true });
+        return;
+      }
+      if (m.t === 'hpDeath') {
+        if (this.isHost) {
+          this.remoteHp = 0;
+          this.remoteDead = true;
+          this.remoteFallT = 0;
+          this.remote = null;
+          this.deaths++;
+          G.Audio.sfx('lose');
+          G.game.shake = 0.5;
+          this.dialogue('¡TU COMPAÑERO CAYÓ!', 90);
+        }
         return;
       }
       if (m.t === 'bye') { this.netOffline('EL OTRO JUGADOR SALIÓ DE LA SALA'); return; }
@@ -919,6 +1026,7 @@
         return;
       }
       if (m.t !== 's' || this.isHost) return;
+      this.netSeen();
 
       const rp = this.partner;
       if (m.h && rp) {
@@ -936,6 +1044,11 @@
         rp.iframes = m.h.iframes || 0;
         if (typeof m.h.hp === 'number') this.partnerHp = m.h.hp;
         this.hostInPortal = !!m.pin;
+        if (m.h.cp) this.partnerSpawn = { x: m.h.cp[0], y: m.h.cp[1] };
+        // sonido del ataque del host: al empezar el golpe, una sola vez
+        const atkMax = (rp.cfg && rp.cfg.atkFrames) || 8;
+        if (m.h.attackTimer === atkMax && this._prevHostAtk !== atkMax) G.Audio.sfx(m.h.weapon === 2 ? 'attackBass' : 'attack');
+        this._prevHostAtk = m.h.attackTimer || 0;
         rp.dead = !!m.h.dead;
       }
       if (m.en) {
@@ -987,7 +1100,7 @@
     },
 
     /* el host valida el golpe del guest contra enemigos y bloques */
-    partnerAttack(m) {
+        partnerAttack(m) {
       const rp = this.partner;
       if (!rp) return;
       // guardar objetivo en vez de mover rp.x/rp.y directo: si no, el dibujo se teletransporta
@@ -998,18 +1111,26 @@
       rp.atkWeapon = m.weapon || 0;
       rp.ci = (m.ci === 0 || m.ci === 1 || m.ci === 2) ? m.ci : rp.ci;
       rp.cfg = G.CHARS[rp.ci] || rp.cfg;
+      G.Audio.sfx(m.weapon === 2 ? 'attackBass' : 'attack');
+      // modo papota del invitado: si está activo, su golpe vale doble (como en su pantalla)
+      const guestPapota = (this.remotePapota > 0);
+      if (m.proj) {
+        const pr = m.proj;
+        this.projectiles.push({ x: pr.x, y: pr.y, vx: pr.vx, vy: pr.vy, r: pr.r, life: pr.life, dmg: pr.dmg, friendly: true, wave: true, color: pr.color, pierce: pr.pierce, dir: pr.dir, waveT: 0 });
+        G.Audio.sfx('orb');
+      }
       const box = rp.attackBox();
-      const dmg = ((rp.cfg && rp.cfg.dmg) || 1) * (m.onBeat ? 2 : 1);
+      const dmg = ((rp.cfg && rp.cfg.dmg) || 1) * (m.onBeat ? 2 : 1) * (guestPapota ? 2 : 1);
       this.enemies.forEach((e) => {
         if (e.dead) return;
         if (G.aabb(box, { x: e.x, y: e.y, w: e.w, h: e.h })) {
-          e.hurt(dmg, this.particles);
+          e.hurt(dmg, this.particles, m.weapon || 0);
           this.remotePapota = Math.min(100, (this.remotePapota || 0) + 10);
           G.game.hitstop = 3;
           this.addPopup(e.x + e.w / 2, e.y - 6, '-' + dmg, '#ffe08a');
         }
       });
-      this.breakTiles(box);
+      this.breakTiles(box, rp);
       this.particles.burst(box.x + box.w / 2, box.y + box.h / 2, 5, '#8fd0ff', 1.6, { grav: 0 });
     },
 
@@ -1053,11 +1174,12 @@
           if (!p.dead) {
             this.remoteHp = 1; this.remoteDead = false; rp.dead = false; rp.deadT = 0;
             this.remoteFallT = 0;
-            rp.tx = p.x; rp.ty = p.y - 4;
+            rp.tx = (this.partnerSpawn || this.startSpawn).x; rp.ty = (this.partnerSpawn || this.startSpawn).y;
             // directo, no solo el objetivo: si rp queda sobre el cadáver, el enemigo que lo mató lo baja a 0 al instante y reaparece muerto
-            rp.x = p.x; rp.y = p.y - 4; rp.iframes = 120;
-            // revive al lado del host
-            G.Net.send({ t: 'revive', hp: 1, x: Math.round(p.x), y: Math.round(p.y - 4) });
+            const gs = this.partnerSpawn || this.startSpawn || this.spawnPoint;
+            rp.x = gs.x; rp.y = gs.y; rp.iframes = 120;
+            // revive en su propio checkpoint (o al inicio), no junto al host
+            G.Net.send({ t: 'revive', hp: 1, x: Math.round(gs.x), y: Math.round(gs.y) });
             this.dialogue('¡TU COMPAÑERO VOLVIÓ!', 90);
           } else {
             this.coopRespawnBoth();
@@ -1075,28 +1197,71 @@
         if (!G.aabb(k, box)) return;
         if (k.type === 'mota') {
           k.taken = true;
+          G.Audio.sfx('coin');
           this.particles.burst(k.x + 6, k.y + 6, 6, '#ffe9a0', 1.4, { grav: 0 });
         } else if (k.type === 'heart') {
           k.taken = true;
           if (this.remoteHp < 4) { this.remoteHp++; this.remote = null; }
+          G.Audio.sfx('heart');
           this.particles.burst(k.x + 7, k.y + 6, 10, '#ff8a9a', 1.8);
-        } else if (k.type === 'farol' && !k.lit) {
+        } else if (k.type === 'farol' && !k.litGuest) {
+          // checkpoint del invitado: queda guardado para él, no cambia el del host
+          k.litGuest = true;
           k.lit = true;
-          this.spawnPoint = { x: k.x - 3, y: k.y + 18 - p.h + 8 };
+          this.partnerSpawn = { x: k.x - 3, y: k.y + 18 - rp.h + 8 };
+          if (rp.maxHp && this.remoteHp < rp.maxHp) this.remoteHp++;
+          G.Audio.sfx('checkpoint');
           this.particles.burst(k.x + 10, k.y + 10, 20, '#ffe08a', 2.4, { grav: -0.02 });
           this.dialogue('CONSOLA ENCENDIDA', 90);
+        } else if (k.type === 'vinilo' && !rp.dead) {
+          // el compañero agarró el vinilo en su pantalla (también puede tocarlo acá por posición)
+          k.taken = true;
+          this.gotVinilo = true;
+          rp.luz += 10;
+          if (rp.maxHp && this.remoteHp < rp.maxHp) this.remoteHp++;
+          this.remote = null;
+          G.Save.data.vinilos = G.Save.data.vinilos || {};
+          G.Save.data.vinilos[this.levelIndex] = true;
+          G.Save.write();
+          G.Audio.sfx('unlock');
+          this.particles.burst(k.x + 7, k.y + 7, 24, '#ffd34e', 2.8, { grav: -0.02 });
+          this.addPopup(k.x + 7, k.y - 6, 'VINILO', '#ffd34e');
+          this.dialogue('¡VINILO DORADO!', 110);
         } else if (k.type === 'portal') {
           // el compañero en el portal se marca por su paquete 'p' (m.inPortal):
           // uno solo no gana, el clear se decide con los dos adentro (ver abajo)
         }
       });
+      // proyectiles enemigos también golpean al invitado (antes solo al host)
+      if (this.online && this.isHost && rp && !rp.dead && this.remoteHp > 0 && rp.iframes <= 0) {
+        for (let i = this.projectiles.length - 1; i >= 0; i--) {
+          const pr = this.projectiles[i];
+          if (pr.friendly) continue;
+          if (Math.hypot((pr.x || 0) - (rp.x + rp.w / 2), (pr.y || 0) - (rp.y + rp.h / 2)) < (pr.r || 6) + 12) {
+            this.projectiles.splice(i, 1);
+            this.remoteHp = Math.max(0, this.remoteHp - (pr.dmg || 1));
+            G.Net.send({ t: 'hp', hp: this.remoteHp });
+            rp.iframes = 70;
+            G.game.shake = 0.35;
+            this.particles.burst(rp.x + rp.w / 2, rp.y + rp.h / 2, 8, '#ff8a9a', 2);
+            if (this.remoteHp <= 0) {
+              this.remoteDead = true;
+              this.remoteFallT = 0;
+              this.deaths++;
+              G.Audio.sfx('lose');
+              this.dialogue('¡TU COMPAÑERO CAYÓ!', 90);
+            }
+          }
+        }
+      }
       // enemigos dañan al compañero
       if (!rp.dead && this.remoteHp > 0 && rp.iframes <= 0) {
         for (const e of this.enemies) {
           if (e.dead) continue;
           if (G.aabb({ x: e.x, y: e.y, w: e.w, h: e.h }, box)) {
-            this.remoteHp = Math.max(0, this.remoteHp - 1);
-            G.Net.send({ t: 'hp', hp: this.remoteHp });
+            this.remoteHp = Math.max(0, this.remoteHp - (e.dmg || 1));
+            if (this.remoteHp <= 0) this.remoteHp = 0;
+            G.Net.trySend && G.Net.trySend({ t: 'hp', hp: this.remoteHp });
             rp.iframes = 70;
             G.game.shake = 0.35;
             this.particles.burst(rp.x + rp.w / 2, rp.y + rp.h / 2, 8, '#ff8a9a', 2);
@@ -1123,7 +1288,7 @@
         this.tileDirty = {};
         G.Net.send({
           t: 's',
-          h: { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, dir: p.dir, ci: p.ci, vx: p.vx, vy: p.vy, onGround: p.onGround, attackTimer: p.attackTimer, atkDir: p.atkDir, weapon: p.atkWeapon, papotaTimer: p.papotaTimer, hp: p.hp, dead: p.dead, iframes: p.iframes, pin: this.hostInPortal ? 1 : 0 },
+          h: { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, dir: p.dir, ci: p.ci, vx: p.vx, vy: p.vy, onGround: p.onGround, attackTimer: p.attackTimer, atkDir: p.atkDir, weapon: p.atkWeapon, papotaTimer: p.papotaTimer, hp: p.hp, dead: p.dead, iframes: p.iframes, pin: this.hostInPortal ? 1 : 0, cp: [Math.round(this.spawnPoint.x), Math.round(this.spawnPoint.y)] },
           g: { hp: this.remoteHp, dead: this.remoteDead, x: rp.x, y: rp.y, papota: this.remotePapota || 0 },
           en: en, pick: pick, tiles: tiles
         });
@@ -1159,6 +1324,15 @@
         G.Audio.sfx('select');
       }
       if (this.state === 'pause') { this.updatePause(); return; }
+      // muerte del invitado: avisar al host una sola vez (suma muerte y revive luego)
+      if (p.hp <= 0 || p.dead) {
+        if (!this._guestDeathSent) {
+          this._guestDeathSent = true;
+          if (G.Net) G.Net.send({ t: 'hpDeath' });
+        }
+      } else {
+        this._guestDeathSent = false;
+      }
       if (this.state === 'clear') {
         // los dos entraron al portal: se espera que el host mande la siguiente zona
         this.stateT++;
@@ -1224,7 +1398,76 @@
       }
       // avisa el golpe: el host decide el daño y las roturas
       if (p.attackTimer > 0 && p.attackTimer === p.cfg.atkFrames) {
-        G.Net.send({ t: 'atk', x: p.x, y: p.y, dir: p.dir, atkDir: p.atkDir, weapon: p.atkWeapon, ci: p.ci, onBeat: G.Audio.onBeat(0.2) });
+        let proj = null;
+        if ((p.atkWeapon === 1 && p.hasGuitar) || (p.atkWeapon === 2 && p.hasBass)) {
+          let hx = 0, hy = 0;
+          if (In.held('up')) hy = -1;
+          else if (In.held('down')) hy = 1;
+          if (In.held('left')) hx = -1;
+          else if (In.held('right')) hx = 1;
+          if (hx === 0 && hy === 0) hx = p.dir;
+          const len = Math.hypot(hx, hy) || 1;
+          const vx = (hx / len) * 7.5, vy = (hy / len) * 7.5;
+          const isBass = p.atkWeapon === 2;
+          proj = { x: p.x + p.w / 2 + (vx > 0 ? 8 : (vx < 0 ? -8 : 0)), y: p.y + p.h / 2 + (vy > 0 ? 8 : (vy < 0 ? -8 : 0)), vx: vx, vy: vy, r: isBass ? (p.atkCharged ? 8 : 6) : 7, life: isBass ? 90 : 85, dmg: isBass ? (p.atkCharged ? 3 : 2) : 3, color: isBass ? (p.atkCharged ? '#ffd34e' : '#7fb8c9') : '#6ef7ff', pierce: isBass, dir: p.atkDir };
+          this.projectiles.push({ x: proj.x, y: proj.y, vx: proj.vx, vy: proj.vy, r: proj.r, life: proj.life, dmg: proj.dmg, friendly: true, wave: true, color: proj.color, pierce: proj.pierce, dir: proj.dir, waveT: 0, remote: true });
+          G.Audio.sfx('orb');
+        }
+        G.Net.send({ t: 'atk', x: p.x, y: p.y, dir: p.dir, atkDir: p.atkDir, weapon: p.atkWeapon, ci: p.ci, onBeat: G.Audio.onBeat(0.2), proj: proj });
+      }
+      // recogibles propios del invitado: monedas, corazón, consola y vinilo
+      this.pickups.forEach((k) => {
+        if (k.taken) return;
+        k.t += 1;
+        if (k.type === 'mota') {
+          const dx = (p.x + p.w / 2) - (k.x + 6), dy = (p.y + p.h / 2) - (k.y + 6);
+          const d = Math.hypot(dx, dy);
+          // en online las motas no vuelan: si se movieran en el host, los indices de la lista
+          // de recogibles del invitado se desalinearían y el sync marcaría el pickup equivocado
+          if (!this.online && d < 44 && d > 1) { k.x += dx / d * 1.6; k.y += dy / d * 1.6; }
+          if (d < 14) {
+            k.taken = true; p.luz += 1;
+            G.Audio.sfx('coin');
+            this.particles.burst(k.x + 6, k.y + 6, 6, '#ffe9a0', 1.4, { grav: 0 });
+          }
+        } else if (!p.dead && G.aabb(k, { x: p.x, y: p.y, w: p.w, h: p.h })) {
+          if (k.type === 'vinilo') {
+            k.taken = true;
+            this.gotVinilo = true;
+            p.luz += 10;
+            p.heal(1);
+            G.Save.data.vinilos = G.Save.data.vinilos || {};
+            G.Save.data.vinilos[this.levelIndex] = true;
+            G.Save.write();
+            G.Audio.sfx('unlock');
+            if (G.Net) G.Net.send({ t: 'vinilo', x: Math.round(k.x), y: Math.round(k.y) });
+            this.particles.burst(k.x + 7, k.y + 7, 24, '#ffd34e', 2.8, { grav: -0.02 });
+            this.addPopup(k.x + 7, k.y - 6, '+10 AURA', '#ffd34e');
+            this.dialogue('¡VINILO DORADO ENCONTRADO!', 110);
+          } else if (k.type === 'heart') {
+            k.taken = true; p.heal(1);
+            this.particles.burst(k.x + 7, k.y + 6, 10, '#ff8a9a', 1.8);
+            this.dialogue('+1 CORAZÓN', 70);
+          } else if (k.type === 'farol' && !k.lit) {
+            k.lit = true;
+            this.spawnPoint = { x: k.x - 3, y: k.y + 18 - p.h + 8 };
+            p.heal(1);
+            G.Audio.sfx('checkpoint');
+            this.particles.burst(k.x + 10, k.y + 10, 20, '#ffe08a', 2.4, { grav: -0.02 });
+            this.dialogue('CONSOLA ENCENDIDA', 100);
+          }
+        }
+      });
+      // mover los disparos del compañero (solo visuales en el invitado)
+      for (let i = this.projectiles.length - 1; i >= 0; i--) {
+        const pr = this.projectiles[i];
+        pr.x += pr.vx; pr.y += pr.vy; pr.life--;
+        if (pr.wave && pr.friendly) {
+          pr.waveT = (pr.waveT || 0) + 1;
+          const wob = Math.sin(pr.waveT * 0.45) * 1.6;
+          if (Math.abs(pr.vx) >= Math.abs(pr.vy)) pr.y += wob; else pr.x += wob;
+        }
+        if (pr.life <= 0 || pr.x < -40 || pr.x > w.w + 40) this.projectiles.splice(i, 1);
       }
       this.particles.update();
       for (let i = this.popups.length - 1; i >= 0; i--) {
@@ -1248,7 +1491,7 @@
           x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10,
           dir: p.dir, ci: p.ci, vx: Math.round(p.vx * 100) / 100, vy: Math.round(p.vy * 100) / 100,
           onGround: p.onGround, attackTimer: p.attackTimer, atkDir: p.atkDir, weapon: p.atkWeapon,
-          papotaTimer: p.papotaTimer, hp: p.hp, dead: p.dead, iframes: p.iframes, inPortal: inPortal
+          papotaTimer: p.papotaTimer, hp: p.hp, dead: p.dead, iframes: p.iframes, inPortal: inPortal, cp: [Math.round(this.spawnPoint.x), Math.round(this.spawnPoint.y)]
         });
       }
       this.updateCamera(0.12);
@@ -1270,16 +1513,7 @@
     },
 
     drawNetHUD(ctx) {
-      const rp = this.partner;
-      // corazones del compañero: van abajo de la fila de nombres, lejos del pulso
-      const n = Math.max(0, Math.round(this.isHost ? this.remoteHp : (this.partnerHp === undefined ? 3 : this.partnerHp)));
-      const dead = !!(this.isHost ? this.remoteDead : (rp && rp.dead));
-      G.text(ctx, 'COMPAÑERO', 12, 62, 6, '#ffd873');
-      for (let i = 0; i < 4; i++) {
-        ctx.fillStyle = i < n ? '#ff5c7a' : 'rgba(255,255,255,0.16)';
-        ctx.fillRect(74 + i * 8, 62, 6, 5);
-      }
-      if (dead) G.text(ctx, 'CAÍDO', 108, 62, 6, '#ff9a9a');
+      // sin salud del compañero; las estadísticas de red van abajo a la derecha
       // aviso de conexión perdida
       if (this.netLostT > 0) {
         ctx.fillStyle = 'rgba(5,3,12,0.82)';
@@ -1290,7 +1524,8 @@
       }
     },
 
-    breakTiles(box) {
+    breakTiles(box, who) {
+      const breaker = who || this.player;
       const c0 = Math.floor(box.x / TILE), c1 = Math.floor((box.x + box.w) / TILE);
       const r0 = Math.floor(box.y / TILE), r1 = Math.floor((box.y + box.h) / TILE);
       const cols = new Set();
@@ -1321,7 +1556,7 @@
           }
           if (ch === 'r' && !this.world.receptorActive[c + ',' + r]) {
             this.world.receptorActive[c + ',' + r] = true;
-            this.player.luz += 2;
+            breaker.luz += 2;
             this.particles.burst(c * TILE + 8, r * TILE + 8, 12, '#9be6a0', 2.5);
             G.Audio.sfx('unlock');
             // alternar frecuencia al activar receptor
@@ -1344,7 +1579,7 @@
           if (this.world.at(cc, rr) !== 'K') continue;
           seen.add(key);
           this.world.breakTile(cc, rr);
-          this.player.luz += 1;
+          breaker.luz += 1;
           this.particles.burst(cc * TILE + 8, rr * TILE + 8, 8, '#b8a0ff', 2);
           for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) stack.push([cc + dc, rr + dr]);
         }
@@ -1361,7 +1596,7 @@
           const ch = this.world.at(c, r);
           if (ch !== 'b' && ch !== 'D') continue;
           this.world.breakTile(c, r);
-          this.player.luz += 1;
+          breaker.luz += 1;
           this.particles.burst(c * TILE + 8, r * TILE + 8, 10, '#ffd873', 2.2);
         }
       });
@@ -1377,6 +1612,24 @@
       this.cam.y = G.lerp(this.cam.y, ty, t * 0.8);
       this.cam.x = G.clamp(this.cam.x, 0, Math.max(0, w.w - G.W));
       this.cam.y = G.clamp(this.cam.y, 0, Math.max(0, w.h - G.H));
+    },
+
+    saveGuestProgress() {
+      // el invitado no ejecuta finishLevel(): guarda rango/tiempo/luz igual que el host, sin tocar la red
+      const luz = this.player.luz;
+      const secs = Math.floor(this.time / 60);
+      const rank = this.calcRank();
+      const order = { S: 3, A: 2, B: 1 };
+      G.Save.data.records = G.Save.data.records || {};
+      const prev = G.Save.data.records[this.levelIndex] || {};
+      const bestRank = (prev.rank && order[prev.rank] > order[rank]) ? prev.rank : rank;
+      const bestTime = prev.bestTime ? Math.min(prev.bestTime, secs) : secs;
+      const hasVin = !!(prev.vinilo || this.gotVinilo || (G.Save.data.vinilos && G.Save.data.vinilos[this.levelIndex]));
+      G.Save.data.records[this.levelIndex] = { rank: bestRank, bestTime: bestTime, vinilo: hasVin };
+      G.Save.data.totalLuz = (G.Save.data.totalLuz || 0) + luz;
+      G.Save.data.best = Math.max(G.Save.data.best || 0, luz);
+      G.Save.data.level = Math.max(G.Save.data.level || 0, this.levelIndex + 1);
+      G.Save.write();
     },
 
     finishLevel() {
@@ -1439,7 +1692,18 @@
       if (it.type === 'action' && ok) {
         G.Audio.sfx('confirm');
         if (it.label === 'CONTINUAR') { this.state = 'play'; document.body.classList.remove('paused'); return; }
-        if (it.label === 'REINICIAR ZONA') { G.game.go('play', { level: this.levelIndex }); return; }
+        if (it.label === 'REINICIAR ZONA') {
+          if (this.online) {
+            // online: reiniciar sin cortar la sala; el invitado le avisa al host
+            if (!this.isHost && G.Net) G.Net.send({ t: 'restart' });
+            this.keepNet = true;
+            document.body.classList.remove('paused');
+            G.game.go('play', { level: this.levelIndex, online: true });
+          } else {
+            G.game.go('play', { level: this.levelIndex });
+          }
+          return;
+        }
         if (it.label === 'SALIR AL TÍTULO') {
           if (this.online && G.Net) G.Net.leave(true);
           G.Audio.playMusic('title'); G.game.go('title'); return;

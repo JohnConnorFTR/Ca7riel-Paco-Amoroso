@@ -259,12 +259,15 @@
     if (dt > 0.25) dt = 0.25;
     acc += dt;
     let guard = 0;
-    while (acc >= STEP && guard < 5) {
+    while (acc >= STEP && guard < 8) {
       G.game.update();
       G.Input.endFrame();
       acc -= STEP;
       guard++;
     }
+    // si el cuadro anterior corrio mas de 8 pasos (pantalla lenta), se descarta el atraso:
+    // sin esto el guard corta pasos y el juego corre mas lento que el tiempo real
+    if (acc > STEP * 8) acc = STEP * 8;
     G.game.draw(ctx);
     // los botones táctiles solo se ven mientras se juega
     const inPlay = G.game.curName === 'play';

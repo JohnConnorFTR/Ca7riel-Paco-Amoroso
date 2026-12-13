@@ -41,6 +41,7 @@
     onData: null,         // (msg) => {}
     onReady: null,        // () => {}
     _timer: null,
+    stats: { rx: 0, tx: 0, ping: 0, lost: 0, since: 0, lastPong: 0 },
 
     isOnline() { return this.state === 'ready' || this.connected; },
     isHost() { return this.role === 'host'; },
@@ -174,6 +175,10 @@
         this._set('ready');
         // el host saluda para que el guest sepa que ya está en la sala
         if (this.role === 'host') this.send({ t: 'hello', code: this.code });
+        this.stats.since = Date.now();
+        if (this._pingTimer) clearInterval(this._pingTimer);
+        this._pingTimer = setInterval(() => { if (this.connected && this.conn && this.conn.open) this.send({ t: 'ping', n: ++this.stats.tx, at: Date.now() }); }, 1000);
+        this.send({ t: 'ping', n: ++this.stats.tx, at: Date.now() });
         if (this.onReady) this.onReady();
       });
       conn.on('data', (raw) => {
@@ -182,6 +187,9 @@
           try { msg = JSON.parse(raw); } catch (e) { return; }
         }
         if (!msg || typeof msg !== 'object') return;
+        this.stats.rx++;
+        if (msg.t === 'ping') { this.send({ t: 'pong', n: msg.n, at: msg.at }); return; }
+        if (msg.t === 'pong') { if (msg.at) { this.stats.ping = Math.round(Date.now() - msg.at); this.stats.lastPong = Date.now(); } return; }
         if (msg.t === 'hello') { this.code = msg.code || this.code; return; }
         if (msg.t === 'bye') { this._fail('EL OTRO JUGADOR SALIÓ DE LA SALA.'); return; }
         if (this.onData) this.onData(msg);
@@ -191,47 +199,29 @@
         this.connected = false;
         this._fail('SE CORTÓ LA CONEXIÓN CON EL OTRO JUGADOR.');
       });
-      conn.on('error', () => {
-        this._fail('FALLÓ LA CONEXIÓN. PROBÁ ESTANDO AMBOS EN WI-FI.');
-      });
+      conn.on('error', () => { this._fail('FALLÓ LA CONEXIÓN. PROBÁ ESTANDO AMBOS EN WI-FI.'); });
     },
 
-    send(msg) {
-      if (!this.conn || !this.conn.open) return false;
-      try {
-        this.conn.send(msg);
-        return true;
-      } catch (e) {
-        return false;
-      }
-    },
+    send(msg) { if (!this.conn || !this.conn.open) return false; try { this.conn.send(msg); this.stats.tx++; return true; } catch (e) { return false; } },
 
-    _cleanupConn() {
-      this.connected = false;
-      if (this._timer) { clearTimeout(this._timer); this._timer = null; }
-      if (this.conn) { try { this.conn.close(); } catch (e) { } this.conn = null; }
-      if (this.peer) { try { this.peer.destroy(); } catch (e) { } this.peer = null; }
-    },
+    _cleanupConn() { this.connected = false; if (this._timer) { clearTimeout(this._timer); this._timer = null; } if (this.conn) { try { this.conn.close(); } catch (e) {} this.conn = null; } if (this.peer) { try { this.peer.destroy(); } catch (e) {} this.peer = null; } },
 
     /* Cierra todo. quiet = true no avisa ni cambia de escena. */
-    leave(quiet) {
-      if (this.conn && this.conn.open && !quiet) { try { this.conn.send({ t: 'bye' }); } catch (e) { } }
-      this._cleanupConn();
-      this.role = null;
-      this.code = '';
-      this.joined = false;
-      if (!quiet) this._set('idle');
-    },
+    leave(quiet) { if (this.conn && this.conn.open && !quiet) { try { this.conn.send({ t: 'bye' }); } catch (e) {} } this._cleanupConn(); this.role = null; this.code = ''; this.joined = false; if (!quiet) this._set('idle'); },
 
     /* Abre el snapshot del juego: los dos entran a la misma zona. */
-    startMatch() {
-      if (!this.connected) return;
-      this.joined = true;
-      G.game.go('play', { level: 0, online: true });
-    }
+    startMatch() { if (!this.connected) return; this.joined = true; G.game.go('play', { level: 0, online: true }); }
   };
 
   Net.CODE_LEN = CODE_LEN;
   Net.ALPHA = ALPHA;
   G.Net = Net;
+
+  // si este jugador cierra la app o sale de la página, avisa al otro con 'bye' (ambos roles)
+  function sayBye() {
+    const n = window.G && window.G.Net;
+    if (n && n.conn && n.conn.open) { try { n.conn.send({ t: 'bye' }); } catch (e) {} }
+  }
+  window.addEventListener('pagehide', sayBye);
+  window.addEventListener('beforeunload', sayBye);
 })();

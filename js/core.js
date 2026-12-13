@@ -56,8 +56,10 @@
       if (vhit.has(a)) return true;
       const k = BIND[a]; return !!k && k.some((key) => hit.has(key));
     },
+    // en movil un toque corto dura pocos milisegundos: el recorte del salto mira si el dedo ya se levanto antes del primer paso
+    tapAge(a) { return (this.pressT && this.pressT[a]) ? (Date.now() - this.pressT[a]) : 9999; },
     endFrame() { hit.clear(); vhit.clear(); },
-    press(a) { if (!vdown.has(a)) vhit.add(a); vdown.add(a); },
+    press(a) { if (!vdown.has(a)) vhit.add(a); vdown.add(a); this.pressT = this.pressT || {}; this.pressT[a] = Date.now(); },
     release(a) { vdown.delete(a); }
   };
 
@@ -111,6 +113,23 @@
         this.flash--;
       }
       // marca discreta siempre visible en la esquina inferior derecha
+      const netOn = G.Net && G.Net.connected && G.Net.stats;
+      if (netOn) {
+        const st = G.Net.stats;
+        const secs = st.since ? Math.floor((Date.now() - st.since) / 1000) : 0;
+        const mm = String(Math.floor(secs / 60)).padStart(2, '0'), ss = String(secs % 60).padStart(2, '0');
+        const line = 'ping ' + (st.ping || 0) + ' ms · rx ' + st.rx + ' · tx ' + st.tx + ' · ' + mm + ':' + ss;
+        ctx.save();
+        ctx.font = '7px monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        ctx.globalAlpha = 0.75;
+        ctx.fillStyle = 'rgba(0,0,0,0.85)';
+        ctx.fillText(line, G.W - 4, G.uiBottom(16) + 1);
+        ctx.fillStyle = '#a89bd0';
+        ctx.fillText(line, G.W - 5, G.uiBottom(16));
+        ctx.restore();
+      }
       ctx.save();
       ctx.globalAlpha = 0.45;
       ctx.translate(G.W - 5, G.uiBottom(7));
