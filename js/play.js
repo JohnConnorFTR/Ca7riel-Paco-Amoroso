@@ -108,6 +108,7 @@
     leave() {
       const btn = document.getElementById('tsuper');
       if (btn) btn.classList.remove('ready');
+      document.body.classList.remove('paused');
       if (this.online) {
         // el compañero se queda sin partida: se avisa y se cierra la sala
         if (G.Net) G.Net.leave(true);
@@ -182,8 +183,8 @@
       if (this.online && !this.isHost) { this.updateGuest(); return; }
 
       if (In.pressed('pause') || (this.state === 'play' && In.pressed('back'))) {
-        if (this.state === 'play') { this.state = 'pause'; this.pauseSel = 0; G.Audio.duck(999, 0.35); G.Audio.sfx('select'); }
-        else if (this.state === 'pause') { this.state = 'play'; G.Audio.applyVolumes(); G.Audio.sfx('select'); }
+        if (this.state === 'play') { this.state = 'pause'; this.pauseSel = 0; document.body.classList.add('paused'); G.Audio.duck(999, 0.35); G.Audio.sfx('select'); }
+        else if (this.state === 'pause') { this.state = 'play'; document.body.classList.remove('paused'); G.Audio.applyVolumes(); G.Audio.sfx('select'); }
       }
 
       if (this.state === 'pause') { this.updatePause(); return; }
@@ -1003,8 +1004,8 @@
         if (this.netLostT === 0) { if (G.Net) G.Net.leave(true); G.game.go('title'); return; }
       }
       if (In.pressed('pause') || (this.state === 'play' && In.pressed('back'))) {
-        if (this.state === 'play') { this.state = 'pause'; this.pauseSel = 0; G.Audio.duck(999, 0.35); }
-        else if (this.state === 'pause') { this.state = 'play'; G.Audio.applyVolumes(); }
+        if (this.state === 'play') { this.state = 'pause'; this.pauseSel = 0; document.body.classList.add('paused'); G.Audio.duck(999, 0.35); }
+        else if (this.state === 'pause') { this.state = 'play'; document.body.classList.remove('paused'); G.Audio.applyVolumes(); }
         G.Audio.sfx('select');
       }
       if (this.state === 'pause') { this.updatePause(); return; }
@@ -1219,22 +1220,24 @@
       if (In.pressed('down')) { this.pauseSel = (this.pauseSel + 1) % items.length; G.Audio.sfx('select'); }
       const it = items[this.pauseSel];
       const st = G.Save.data.settings;
+      // en celular no hay ENTER: el botón de ataque o de salto confirman
+      const ok = In.pressed('confirm') || In.pressed('attack') || In.pressed('jump');
       if (it.type === 'slider') {
         let v = st[it.key];
         if (In.held('left')) v = Math.max(0, v - 0.02);
         if (In.held('right')) v = Math.min(1, v + 0.02);
         if (v !== st[it.key]) { st[it.key] = v; G.Audio.applyVolumes(); G.Save.write(); }
       }
-      if (it.type === 'action' && In.pressed('confirm')) {
+      if (it.type === 'action' && ok) {
         G.Audio.sfx('confirm');
-        if (it.label === 'CONTINUAR') { this.state = 'play'; return; }
+        if (it.label === 'CONTINUAR') { this.state = 'play'; document.body.classList.remove('paused'); return; }
         if (it.label === 'REINICIAR ZONA') { G.game.go('play', { level: this.levelIndex }); return; }
         if (it.label === 'SALIR AL TÍTULO') {
           if (this.online && G.Net) G.Net.leave(true);
           G.Audio.playMusic('title'); G.game.go('title'); return;
         }
       }
-      if (it.type === 'toggle' && In.pressed('confirm')) {
+      if (it.type === 'toggle' && ok) {
         st.muted = !st.muted; G.Audio.applyVolumes(); G.Save.write(); G.Audio.sfx('confirm');
       }
     },
@@ -1739,7 +1742,7 @@
       G.text(ctx, ready ? 'AHORA' : 'PULSO', bx, by + 20, 6, ready ? '#ffe08a' : '#8d84ab', 'center');
       G.textShadow(ctx, this.def.zone + ' · ' + this.def.name, G.W - 8, 9, 8, '#e6dcff', 'right');
       // texto persistente de tutorial (beat/combo) mientras no se completa
-      if (this.levelIndex === 0 && this.dialogueT <= 0) {
+      if (this.levelIndex === 0 && this.dialogueT <= 0 && this.state !== 'pause') {
         if (this.beatTutorial && !this.beatTutorialDone) {
           G.text(ctx, 'ATACÁ EN EL PULSO (CÍRCULO ARRIBA)', G.W / 2, G.uiBottom(10), 7, '#ffe08a', 'center');
         } else if (this.comboTutorial && !this.comboTutorialDone) {
@@ -1821,33 +1824,46 @@
     drawPause(ctx) {
       ctx.fillStyle = 'rgba(6,3,12,0.78)';
       ctx.fillRect(0, 0, G.W, G.H);
-      G.textShadow(ctx, 'PAUSA', G.W / 2, 48, 20, '#fff3d0', 'center');
       const items = this.pauseItems();
       const st = G.Save.data.settings;
+      const titleY = 44, titleH = 22;
+      const hintY = G.uiBottom(16);
+      // el bloque de opciones se ajusta al alto libre: nunca pisa el título ni la ayuda
+      const top = titleY + titleH;
+      const bottom = hintY - 16;
+      const free = Math.max(0, bottom - top);
+      const gap = Math.min(22, items.length > 1 ? Math.floor(free / (items.length - 1)) : 22);
+      const y0 = top + Math.max(0, Math.floor((free - gap * (items.length - 1)) / 2));
+      // en celular los botones táctiles están a la derecha: el menú se corre a la izquierda
+      const cx = document.body.classList.contains('touch') ? Math.round(G.W * 0.34) : G.W / 2;
+      G.textShadow(ctx, 'PAUSA', G.W / 2, titleY, 20, '#fff3d0', 'center');
       items.forEach((it, i) => {
-        const y = 88 + i * 22;
+        const y = y0 + i * gap;
         const sel = i === this.pauseSel;
         if (sel) {
           ctx.fillStyle = 'rgba(120,100,220,0.3)';
-          ctx.fillRect(G.W / 2 - 92, y - 4, 184, 17);
-          G.text(ctx, '>', G.W / 2 - 88, y, 10, '#ffe08a');
+          ctx.fillRect(cx - 92, y - 4, 184, 17);
+          G.text(ctx, '>', cx - 88, y, 10, '#ffe08a');
         }
         const col = sel ? '#fff3c0' : '#bdb2d8';
         if (it.type === 'slider') {
-          G.text(ctx, it.label, G.W / 2 - 70, y, 9, col);
+          G.text(ctx, it.label, cx - 70, y, 9, col);
           const v = st[it.key];
           for (let s = 0; s < 10; s++) {
             ctx.fillStyle = s < Math.round(v * 10) ? (sel ? '#ffe08a' : '#9b8ec4') : 'rgba(255,255,255,0.14)';
-            ctx.fillRect(G.W / 2 + 14 + s * 10, y + 2, 8, 6);
+            ctx.fillRect(cx + 14 + s * 10, y + 2, 8, 6);
           }
         } else if (it.type === 'toggle') {
-          G.text(ctx, it.label, G.W / 2 - 70, y, 9, col);
-          G.text(ctx, st.muted ? 'SÍ' : 'NO', G.W / 2 + 60, y, 9, st.muted ? '#ff9a8a' : '#9be6a0');
+          G.text(ctx, it.label, cx - 70, y, 9, col);
+          G.text(ctx, st.muted ? 'SÍ' : 'NO', cx + 60, y, 9, st.muted ? '#ff9a8a' : '#9be6a0');
         } else {
-          G.text(ctx, it.label, G.W / 2 - 70, y, 9, col);
+          G.text(ctx, it.label, cx - 70, y, 9, col);
         }
       });
-      G.text(ctx, '↑ ↓ elegir   ·   ← → ajustar   ·   ENTER confirmar', G.W / 2, G.uiBottom(24), 7, '#8d84ab', 'center');
+      const help = document.body.classList.contains('touch')
+        ? 'JOYSTICK ELEGIR · D CONFIRMAR'
+        : '↑ ↓ elegir   ·   ← → ajustar   ·   ENTER confirmar';
+      G.text(ctx, help, cx, hintY, 7, '#8d84ab', 'center');
     },
 
     drawDead(ctx) {
