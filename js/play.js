@@ -820,11 +820,11 @@
       this.netLostT = 260;
     },
 
-    // sin mensajes del otro jugador por 5 s la partida online termina (igual que si se desconecta el host)
+    // sin mensajes del otro jugador por 15 s la partida online termina (igual que si se desconecta el host)
     netTickWatch() {
       if (!this.online) return;
       this._peerSeenT = (this._peerSeenT || 0) + 1;
-      if (this._peerSeenT > 300 && this.online && this.joined) {
+      if (this._peerSeenT > 900 && this.online && this.joined) {
         this.netOffline('SE CORTÓ LA CONEXIÓN CON EL OTRO JUGADOR');
       }
     },
@@ -1105,8 +1105,10 @@
         partnerAttack(m) {
       const rp = this.partner;
       if (!rp) return;
-      // guardar objetivo en vez de mover rp.x/rp.y directo: si no, el dibujo se teletransporta
-      rp.tx = m.x + (m.vx || 0) * 1.2; rp.ty = m.y + (m.vy || 0) * 1.2;
+      // el golpe se valida en la posición real que manda el guest, no en la suavizada
+      const sx = typeof m.x === 'number' ? m.x : rp.x;
+      const sy = typeof m.y === 'number' ? m.y : rp.y;
+      rp.tx = sx + (m.vx || 0) * 1.2; rp.ty = sy + (m.vy || 0) * 1.2;
       rp.dir = m.dir || 1;
       rp.vx = m.vx || 0; rp.vy = m.vy || 0;
       rp.atkDir = m.atkDir || 'side';
@@ -1121,7 +1123,9 @@
         this.projectiles.push({ x: pr.x, y: pr.y, vx: pr.vx, vy: pr.vy, r: pr.r, life: pr.life, dmg: pr.dmg, friendly: true, wave: true, color: pr.color, pierce: pr.pierce, dir: pr.dir, waveT: 0 });
         G.Audio.sfx('orb');
       }
+      const bx = sx, by = sy;
       const box = rp.attackBox();
+      box.x += bx - rp.x; box.y += by - rp.y;
       const dmg = ((rp.cfg && rp.cfg.dmg) || 1) * (m.onBeat ? 2 : 1) * (guestPapota ? 2 : 1);
       this.enemies.forEach((e) => {
         if (e.dead) return;

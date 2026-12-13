@@ -58,6 +58,8 @@
     },
 
     _fail(msg) {
+      // un error de conexión no presentado (ej. 'server-error') no debe matar la partida
+      if (this.connected && this.joined) return;
       this._cleanupConn();
       this._set('error', msg);
     },
