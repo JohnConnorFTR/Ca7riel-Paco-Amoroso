@@ -730,11 +730,11 @@
 
       if (p.dead && p.deadT > 80 && this.state === 'play') {
         if (!this.online) { this.state = 'dead'; this.deadSel = 0; }
-        else if (p.deadT > 380) {
-          // los dos caídos a la vez: ahí sí se pierde la zona
+        else {
+          // online: nunca hay pantalla de derrota, siempre vuelven los dos
           const partnerUp = this.partner && !this.remoteDead;
-          if (partnerUp) this.coopReviveSelf();
-          else { this.state = 'dead'; this.deadSel = 0; }
+          if (partnerUp) { if (p.deadT > 150) this.coopReviveSelf(); }
+          else if (p.deadT > 200) this.coopRespawnBoth();
         }
       }
     },
@@ -798,6 +798,29 @@
 
     partnerAlive() { return !!(this.partner && !this.remoteDead); },
 
+    /* Online: si caen los dos, vuelven los dos al último suelo seguro. */
+    coopRespawnBoth() {
+      const p = this.player, rp = this.partner;
+      const spot = this.findSafePos();
+      const put = (pl, x) => {
+        pl.dead = false; pl.deadT = 0; pl.hp = 2; pl.iframes = 130;
+        pl.vx = 0; pl.vy = 0;
+        pl.x = x; pl.y = spot.y;
+      };
+      put(p, spot.x);
+      this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 20, '#8fd0ff', 2.4, { grav: -0.02 });
+      this.state = 'play';
+      document.body.classList.remove('paused');
+      G.Audio.sfx('unlock');
+      this.dialogue('¡VUELVAN A LA CARGA!', 110);
+      if (!rp) return;
+      put(rp, spot.x + 18);
+      rp.tx = rp.x; rp.ty = rp.y;
+      this.remoteHp = 2; this.remoteDead = false; this.remoteFallT = 0;
+      this.particles.burst(rp.x + rp.w / 2, rp.y + rp.h / 2, 20, '#ffd873', 2.4, { grav: -0.02 });
+      if (this.isHost && G.Net) G.Net.send({ t: 'cooprespawn', hp: 2, x: Math.round(rp.x), y: Math.round(rp.y) });
+    },
+
     coopReviveSelf() {
       const p = this.player, rp = this.partner;
       p.dead = false; p.deadT = 0; p.hp = 1; p.iframes = 120;
@@ -831,6 +854,15 @@
         p.x = m.x; p.y = m.y; p.vx = 0; p.vy = 0; p.iframes = 110;
         this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 18, '#9be6a0', 2.2, { grav: -0.02 });
         this.dialogue('¡VOLVISTE CON 1 CORAZÓN!', 100);
+        return;
+      }
+      if (m.t === 'cooprespawn') {
+        if (this.isHost) return;
+        const p = this.player;
+        p.dead = false; p.deadT = 0; p.hp = Math.max(1, m.hp || 1);
+        p.x = m.x; p.y = m.y; p.vx = 0; p.vy = 0; p.iframes = 130;
+        this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 20, '#8fd0ff', 2.4, { grav: -0.02 });
+        this.dialogue('¡VUELVAN A LA CARGA!', 110);
         return;
       }
       if (m.t !== 's' || this.isHost) return;
@@ -942,7 +974,7 @@
         rp.deadT = (rp.deadT || 0) + 1;
         this.remoteFallT = (this.remoteFallT || 0) + 1;
         // 5 segundos caído y vuelve junto al compañero vivo
-        if (this.remoteFallT > 300) {
+        if (this.remoteFallT > 180) {
           if (!p.dead) {
             this.remoteHp = 1; this.remoteDead = false; rp.dead = false; rp.deadT = 0;
             this.remoteFallT = 0;
@@ -1278,6 +1310,11 @@
     },
     updateDead() {
       const In = G.Input;
+      if (this.online) {
+        // online: sin pantalla de derrota, vuelven los dos a la zona
+        if (In.pressed('confirm') || In.pressed('back')) this.coopRespawnBoth();
+        return;
+      }
       if (In.pressed('up')) { this.deadSel = (this.deadSel + 1) % 2; G.Audio.sfx('select'); }
       if (In.pressed('down')) { this.deadSel = (this.deadSel + 1) % 2; G.Audio.sfx('select'); }
       if (In.pressed('confirm')) {
