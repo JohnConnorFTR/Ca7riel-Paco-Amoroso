@@ -90,14 +90,20 @@
       if (holdMs) setTimeout(() => window.dispatchEvent(new KeyboardEvent('keyup', { code })), holdMs);
       else window.dispatchEvent(new KeyboardEvent('keyup', { code }));
     };
-    let sx = 0, sy = 0;
-    canvas.addEventListener('pointerdown', (e) => { sx = e.clientX; sy = e.clientY; });
+    let sx = 0, sy = 0, pressed = false;
+    canvas.addEventListener('pointerdown', (e) => {
+      sx = e.clientX; sy = e.clientY; pressed = true;
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* sin captura igual funciona */ }
+    });
     canvas.addEventListener('pointerup', (e) => {
+      if (!pressed) return;
+      pressed = false;
       const dx = e.clientX - sx, dy = e.clientY - sy;
       if (Math.abs(dy) > 28 && Math.abs(dy) > Math.abs(dx)) tap(dy < 0 ? 'ArrowUp' : 'ArrowDown');
       else if (Math.abs(dx) > 28 && Math.abs(dx) > Math.abs(dy)) tap(dx < 0 ? 'ArrowLeft' : 'ArrowRight', 120);
       else tap('Enter');
     });
+    canvas.addEventListener('pointercancel', () => { pressed = false; });
   };
   applyTouch();
   // si el teléfono informa mal al cargar, se corrige al girar o al primer toque

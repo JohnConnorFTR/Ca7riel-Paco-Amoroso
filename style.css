@@ -5,6 +5,7 @@ html, body {
   height: 100%;
   background: #05040a;
   overflow: hidden;
+  overscroll-behavior: none;
   font-family: "Courier New", monospace;
   color: #cfc4e8;
   -webkit-font-smoothing: none;
@@ -64,6 +65,11 @@ canvas#game {
   transition: width 150ms linear, height 150ms linear;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
+  /* sin esto el celular toma el deslizamiento como scroll y no llega al juego */
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   background: #05040a;
 }
 
