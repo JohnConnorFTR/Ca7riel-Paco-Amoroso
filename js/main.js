@@ -67,8 +67,30 @@
   goFullscreen();
   window.addEventListener('pointerdown', goFullscreen, { passive: true });
   window.addEventListener('keydown', goFullscreen);
+  // Escape no debe salir de pantalla completa: se queda en el juego y abre la pausa.
+  // Keyboard Lock solo funciona mientras la página ya está en pantalla completa.
+  // Mantener Escape apretado unos segundos sí sale (lo fuerza el navegador).
+  async function lockEscape() {
+    if (!navigator.keyboard || !navigator.keyboard.lock) return;
+    try { await navigator.keyboard.lock(['Escape']); } catch (e) { /* sin bloqueo, Escape sale y el próximo gesto vuelve a entrar */ }
+  }
+  function unlockEscape() {
+    try {
+      if (navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock();
+    } catch (e) { /* ya se liberó solo al salir */ }
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Escape' && document.fullscreenElement) e.preventDefault();
+  }, true);
   document.addEventListener('fullscreenchange', () => {
-    if (document.fullscreenElement) fsBusy = true;
+    if (document.fullscreenElement) {
+      fsBusy = true;
+      lockEscape();
+    } else {
+      // vuelve a permitir entrar en el próximo toque o tecla
+      fsBusy = false;
+      unlockEscape();
+    }
     resize();
   });
 

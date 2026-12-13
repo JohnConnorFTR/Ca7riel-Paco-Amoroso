@@ -16,6 +16,9 @@
       this.popups = [];
       this.gotVinilo = false;
       this.portal = null;
+      this.hostInPortal = false;
+      this.guestInPortal = false;
+      this.portalWaitT = 0;
       this.boss = null;
       this.time = 0;
       this.state = 'play';
@@ -69,7 +72,12 @@
       this.def.spawns.forEach((s) => {
         if (s.type === 'P') { startX = s.x; startY = s.y + 16 - p.h; }
         else if (/^[1-9BCZA]$/.test(s.type)) {
+          const onlineCoop = !!(data && data.online);
           const e = new G.Enemy(s.type, s.x, s.y);
+          if (onlineCoop && (s.type === 'B' || s.type === 'C' || s.type === 'Z' || s.type === 'A')) {
+            // de a 2: el jefe resiste el doble
+            e.hp = e.hp * 2; e.maxHp = e.maxHp * 2;
+          }
           if (this.def.bossName) e.bossName = this.def.bossName;
           this.enemies.push(e);
           if (s.type === 'B' || s.type === 'C' || s.type === 'Z' || s.type === 'A') this.boss = e;
@@ -109,11 +117,13 @@
       const btn = document.getElementById('tsuper');
       if (btn) btn.classList.remove('ready');
       document.body.classList.remove('paused');
-      if (this.online) {
+      if (this.online && !this.keepNet) {
         // el compañero se queda sin partida: se avisa y se cierra la sala
         if (G.Net) G.Net.leave(true);
         this.online = false;
       }
+      // keepNet solo dura el cambio de escena a la siguiente zona online
+      this.keepNet = false;
     },
 
     dialogue(text, t) { this.dialogueText = text; this.dialogueT = t || 100; },
@@ -627,6 +637,7 @@
       }
 
       // recogibles
+      this.hostInPortal = false;
       this.pickups.forEach((k) => {
         if (k.taken) return;
         k.t += 1;
@@ -665,7 +676,12 @@
             this.dialogue('¡VINILO DORADO ENCONTRADO!', 110);
           } else if (k.type === 'portal') {
             const locked = this.def.boss && this.boss && !this.boss.dead;
-            if (!locked) {
+            if (!locked && this.online && !p.dead) {
+              // online: uno solo no gana, tienen que estar los dos en el portal
+              this.hostInPortal = true;
+              this.portalWaitT = (this.portalWaitT || 0) + 1;
+              if (!this.guestInPortal && this.portalWaitT % 240 === 1) this.dialogue('¡ESPERÁ A TU COMPAÑERO EN EL PORTAL!', 110);
+            } else if (!locked) {
               this.state = 'clear'; this.stateT = 0;
               if (this.deaths === 0) p.luz += 5;
               G.Audio.sfx('portal');
@@ -682,6 +698,7 @@
         const bx = G.clamp(this.boss.x + this.boss.w / 2, 40, w.w - 40);
         const by = Math.max(this.boss.y + this.boss.h - 52, 13 * TILE - 52);
         this.pickups.push({ type: 'portal', x: bx - 20, y: by, w: 40, h: 52, t: 0, taken: false });
+        if (this.online && G.Net) G.Net.send({ t: 'portaladd', x: Math.round(bx - 20), y: Math.round(by) });
         this.dialogue('EL CAMINO SE ABRE', 140);
         setTimeout(() => { if (this.state === 'play') G.Audio.playMusic('victory'); }, 900);
         G.Audio.sfx('win');
@@ -752,6 +769,9 @@
       this.remoteDead = false;
       this.remoteHp = this.player.maxHp;
       this.sentLevel = false;
+      this.hostInPortal = false;
+      this.guestInPortal = false;
+      this.portalWaitT = 0;
       if (!this.online) return;
       this.isHost = Net.role === 'host';
       const p = this.player;
@@ -846,11 +866,32 @@
           }
           this._reviveHold = false;
         }
+        this.guestInPortal = !!m.inPortal;
         this.remote = m; return;
       }
       if (m.t === 'atk') { if (this.isHost) this.partnerAttack(m); return; }
+      if (m.t === 'clear') {
+        // el host confirmó que los dos están en el portal: se gana juntos
+        if (!this.isHost && this.state === 'play') {
+          this.state = 'clear'; this.stateT = 0;
+          if (this.deaths === 0) this.player.luz += 5;
+          G.Audio.sfx('portal');
+          G.game.shake = 0.4;
+        }
+        return;
+      }
+      if (m.t === 'finish') {
+        if (!this.isHost) { this.keepNet = true; G.game.go('ending', { luz: m.luz || 0 }); }
+        return;
+      }
+      if (m.t === 'portaladd') {
+        if (!this.isHost && !this.pickups.some((k) => k.type === 'portal' && Math.round(k.x) === m.x && Math.round(k.y) === m.y)) {
+          this.pickups.push({ type: 'portal', x: m.x, y: m.y, w: 40, h: 52, t: 0, taken: false });
+        }
+        return;
+      }
       if (m.t === 'level') {
-        if (!this.isHost) G.game.go('play', { level: G.clamp(m.level || 0, 0, G.Levels.count - 1), online: true });
+        if (!this.isHost) { this.keepNet = true; G.game.go('play', { level: G.clamp(m.level || 0, 0, G.Levels.count - 1), online: true }); }
         return;
       }
       if (m.t === 'bye') { this.netOffline('EL OTRO JUGADOR SALIÓ DE LA SALA'); return; }
@@ -894,6 +935,7 @@
         rp.papotaTimer = m.h.papotaTimer || 0;
         rp.iframes = m.h.iframes || 0;
         if (typeof m.h.hp === 'number') this.partnerHp = m.h.hp;
+        this.hostInPortal = !!m.pin;
         rp.dead = !!m.h.dead;
       }
       if (m.en) {
@@ -1044,12 +1086,8 @@
           this.particles.burst(k.x + 10, k.y + 10, 20, '#ffe08a', 2.4, { grav: -0.02 });
           this.dialogue('CONSOLA ENCENDIDA', 90);
         } else if (k.type === 'portal') {
-          const locked = this.def.boss && this.boss && !this.boss.dead;
-          if (!locked && this.state === 'play') {
-            this.state = 'clear'; this.stateT = 0;
-            G.Audio.sfx('portal');
-            G.game.shake = 0.4;
-          }
+          // el compañero en el portal se marca por su paquete 'p' (m.inPortal):
+          // uno solo no gana, el clear se decide con los dos adentro (ver abajo)
         }
       });
       // enemigos dañan al compañero
@@ -1066,10 +1104,14 @@
           }
         }
       }
-      // el cambio de zona lo decide el host
-      if (this.state === 'clear' && !this.sentLevel) {
-        this.sentLevel = true;
-        G.Net.send({ t: 'level', level: Math.min(this.levelIndex + 1, G.Levels.count - 1) });
+      // ganan solo si los dos están en el portal a la vez
+      if (this.state === 'play' && this.hostInPortal && this.guestInPortal) {
+        this.state = 'clear'; this.stateT = 0;
+        if (this.deaths === 0) p.luz += 5;
+        G.Audio.sfx('portal');
+        G.game.shake = 0.4;
+        this.dialogue('¡LOS DOS JUNTOS!', 90);
+        if (G.Net) G.Net.send({ t: 'clear' });
       }
       // snapshot ~20 Hz al guest
       this.netAcc++;
@@ -1081,7 +1123,7 @@
         this.tileDirty = {};
         G.Net.send({
           t: 's',
-          h: { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, dir: p.dir, ci: p.ci, vx: p.vx, vy: p.vy, onGround: p.onGround, attackTimer: p.attackTimer, atkDir: p.atkDir, weapon: p.atkWeapon, papotaTimer: p.papotaTimer, hp: p.hp, dead: p.dead, iframes: p.iframes },
+          h: { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, dir: p.dir, ci: p.ci, vx: p.vx, vy: p.vy, onGround: p.onGround, attackTimer: p.attackTimer, atkDir: p.atkDir, weapon: p.atkWeapon, papotaTimer: p.papotaTimer, hp: p.hp, dead: p.dead, iframes: p.iframes, pin: this.hostInPortal ? 1 : 0 },
           g: { hp: this.remoteHp, dead: this.remoteDead, x: rp.x, y: rp.y, papota: this.remotePapota || 0 },
           en: en, pick: pick, tiles: tiles
         });
@@ -1117,6 +1159,18 @@
         G.Audio.sfx('select');
       }
       if (this.state === 'pause') { this.updatePause(); return; }
+      if (this.state === 'clear') {
+        // los dos entraron al portal: se espera que el host mande la siguiente zona
+        this.stateT++;
+        this.particles.update();
+        for (let i = this.popups.length - 1; i >= 0; i--) {
+          const pop = this.popups[i];
+          pop.y += pop.vy; pop.vy *= 0.94; pop.life--;
+          if (pop.life <= 0) this.popups.splice(i, 1);
+        }
+        this.updateCamera(0.06);
+        return;
+      }
       if (this.dialogueT > 0) this.dialogueT--;
       if (this.bannerT > 0) this.bannerT--;
       // instrumentos: el guest también alterna guitarra, bajo y puño
@@ -1178,6 +1232,14 @@
         pop.y += pop.vy; pop.vy *= 0.94; pop.life--;
         if (pop.life <= 0) this.popups.splice(i, 1);
       }
+      // portal: solo avisa si está adentro; el host decide cuándo ganan (los dos juntos)
+      const portalK = this.pickups.find((k) => k.type === 'portal' && !k.taken);
+      const portalLocked = this.def.boss && this.boss && !this.boss.dead;
+      const inPortal = !!(portalK && !portalLocked && !p.dead && G.aabb(portalK, { x: p.x, y: p.y, w: p.w, h: p.h }));
+      if (inPortal && !this.hostInPortal) {
+        this.portalWaitT = (this.portalWaitT || 0) + 1;
+        if (this.portalWaitT % 240 === 1) this.dialogue('¡ESPERÁ A TU COMPAÑERO EN EL PORTAL!', 110);
+      }
       this.netAcc++;
       if (this.netAcc >= 2) {
         this.netAcc = 0;
@@ -1186,7 +1248,7 @@
           x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10,
           dir: p.dir, ci: p.ci, vx: Math.round(p.vx * 100) / 100, vy: Math.round(p.vy * 100) / 100,
           onGround: p.onGround, attackTimer: p.attackTimer, atkDir: p.atkDir, weapon: p.atkWeapon,
-          papotaTimer: p.papotaTimer, hp: p.hp, dead: p.dead, iframes: p.iframes
+          papotaTimer: p.papotaTimer, hp: p.hp, dead: p.dead, iframes: p.iframes, inPortal: inPortal
         });
       }
       this.updateCamera(0.12);
@@ -1331,6 +1393,20 @@
       G.Save.data.totalLuz = (G.Save.data.totalLuz || 0) + luz;
       G.Save.data.best = Math.max(G.Save.data.best || 0, luz);
       G.Save.data.level = Math.max(G.Save.data.level || 0, this.levelIndex + 1);
+      if (this.online) {
+        // online: la siguiente zona arranca con los dos y sin cortar la sala
+        G.Save.write();
+        this.keepNet = true;
+        if (this.levelIndex >= G.Levels.count - 1) {
+          if (G.Net) G.Net.send({ t: 'finish', luz: luz });
+          G.game.go('ending', { luz: luz });
+        } else {
+          const nextLevel = Math.min(this.levelIndex + 1, G.Levels.count - 1);
+          if (G.Net) G.Net.send({ t: 'level', level: nextLevel });
+          G.game.go('play', { level: nextLevel, online: true });
+        }
+        return;
+      }
       if (this.levelIndex >= G.Levels.count - 1) { G.Save.data.finished = true; G.Save.write(); G.game.go('ending', { luz: luz }); return; }
       G.Save.write();
       G.game.go('story', { mode: 'after', level: this.levelIndex, luz: luz });
