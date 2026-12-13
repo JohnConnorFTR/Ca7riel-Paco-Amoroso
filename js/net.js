@@ -175,10 +175,10 @@
         this._set('ready');
         // el host saluda para que el guest sepa que ya está en la sala
         if (this.role === 'host') this.send({ t: 'hello', code: this.code });
-        this.stats.since = Date.now();
+        this.stats = { rx: 0, tx: 0, ping: 0, lost: 0, since: Date.now(), lastPong: 0 };
         if (this._pingTimer) clearInterval(this._pingTimer);
-        this._pingTimer = setInterval(() => { if (this.connected && this.conn && this.conn.open) this.send({ t: 'ping', n: ++this.stats.tx, at: Date.now() }); }, 1000);
-        this.send({ t: 'ping', n: ++this.stats.tx, at: Date.now() });
+        this._pingTimer = setInterval(() => { if (this.connected && this.conn && this.conn.open) this.send({ t: 'ping', at: Date.now() }); }, 1000);
+        this.send({ t: 'ping', at: Date.now() });
         if (this.onReady) this.onReady();
       });
       conn.on('data', (raw) => {
@@ -204,9 +204,7 @@
 
     send(msg) { if (!this.conn || !this.conn.open) return false; try { this.conn.send(msg); this.stats.tx++; return true; } catch (e) { return false; } },
 
-    _cleanupConn() { this.connected = false; if (this._timer) { clearTimeout(this._timer); this._timer = null; } if (this.conn) { try { this.conn.close(); } catch (e) {} this.conn = null; } if (this.peer) { try { this.peer.destroy(); } catch (e) {} this.peer = null; } },
-
-    /* Cierra todo. quiet = true no avisa ni cambia de escena. */
+    _cleanupConn() { this.connected = false; if (this._pingTimer) { clearInterval(this._pingTimer); this._pingTimer = null; } if (this._timer) { clearTimeout(this._timer); this._timer = null; } if (this.conn) { try { this.conn.close(); } catch (e) {} this.conn = null; } if (this.peer) { try { this.peer.destroy(); } catch (e) {} this.peer = null; } },
     leave(quiet) { if (this.conn && this.conn.open && !quiet) { try { this.conn.send({ t: 'bye' }); } catch (e) {} } this._cleanupConn(); this.role = null; this.code = ''; this.joined = false; if (!quiet) this._set('idle'); },
 
     /* Abre el snapshot del juego: los dos entran a la misma zona. */
