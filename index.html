@@ -4,10 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CA7RIEL &amp; PACO — MODO PAPOTA · Sitio oficial</title>
-<meta name="description" content="CA7RIEL & PACO: MODO PAPOTA. Juego de plataformas y acción pixel-art. Jugá en el navegador, descargá la versión de Android o PC, o jugá online de a 2 por código.">
+<meta name="description" content="CA7RIEL & PACO: MODO PAPOTA. Juego de plataformas y acción pixel-art. Jugá en el navegador, instalalo como app web en Windows, Android o iOS, o jugá online de a 2 por código.">
 <meta name="theme-color" content="#0a0714">
 <meta property="og:title" content="CA7RIEL &amp; PACO — MODO PAPOTA">
-<meta property="og:description" content="Plataformas y acción pixel-art con música sintetizada. Web, Android, PC y modo online de 2 jugadores.">
+<meta property="og:description" content="Plataformas y acción pixel-art con música sintetizada. Versión web para PC, Android e iOS y modo online de 2 jugadores.">
+<link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <style>
@@ -102,6 +104,8 @@
   .btn.primary .small { color: #ffe3ef; }
   .btn.primary:hover { box-shadow: 0 12px 34px rgba(255,77,141,0.45); border-color: #ffd0e0; }
   .btn.soon { opacity: .72; }
+  .install-note { margin-top: 12px; }
+  .install-note[hidden] { display: none; }
   .tag {
     position: absolute; top: 10px; right: 12px;
     font-size: 10px; letter-spacing: 1px;
@@ -165,34 +169,34 @@
       <div class="hero-actions">
         <a class="btn primary" href="jugar.html" style="max-width:340px">
           <span class="big">JUGAR AHORA (WEB)</span>
-          <span class="small">PC · Android · iOS · sin instalar nada</span>
+          <span class="small">PC · Android · iOS · sin descargar nada</span>
         </a>
       </div>
     </header>
 
     <section>
-      <h2>Descargas</h2>
+      <h2>Instalar como app</h2>
       <div class="grid">
-        <a class="btn" id="btn-android" href="./downloads/ca7riel-paco-modo-papota.apk" download>
-          <span class="tag" data-role="tag">APK</span>
-          <span class="big">DESCARGAR PARA ANDROID</span>
-          <span class="small">APK con el juego adentro · funciona sin internet en 1 jugador</span>
-        </a>
-        <a class="btn" id="btn-pc" href="./downloads/ca7riel-paco-setup.exe" download>
-          <span class="tag" data-role="tag">PC</span>
-          <span class="big">DESCARGAR PARA PC</span>
-          <span class="small">Instalador para Windows · ventana completa</span>
-        </a>
-        <a class="btn" id="btn-ios" href="jugar.html">
-          <span class="tag" data-role="tag">iOS</span>
-          <span class="big">JUGAR EN iOS (IPHONE / iPAD)</span>
-          <span class="small">Funciona en Safari, sin App Store</span>
-        </a>
+        <button type="button" class="btn" id="btn-install" hidden>
+          <span class="tag">APP</span>
+          <span class="big">INSTALAR APP WEB</span>
+          <span class="small">Se instala desde el navegador, sin descargar archivos</span>
+        </button>
+        <div class="card">
+          <h3>Windows / PC</h3>
+          <p>En Chrome o Edge tocá el botón de instalar en la barra del navegador —o el de arriba si aparece— y confirmá. Queda un icono en el escritorio.</p>
+        </div>
+        <div class="card">
+          <h3>Android</h3>
+          <p>En Chrome tocá el botón de instalar —o el de arriba si aparece— y confirmá. Queda un icono en el inicio.</p>
+        </div>
+        <div class="card">
+          <h3>iPhone / iPad (iOS)</h3>
+          <p>iOS no tiene botón de instalar. En Safari tocá <b>Compartir</b> → <b>Agregar a pantalla de inicio</b>.</p>
+        </div>
       </div>
-      <div class="ios-guide">
-        <span>En Safari tocá <b>Compartir</b> → <b>Agregar a pantalla de inicio</b> para jugarlo como App.</span>
-      </div>
-      <p class="note">Los enlaces de descarga se cambian en <b>index.html</b>: buscá <b>LINKS</b> al final del archivo.</p>
+      <p class="note install-note" id="install-instructions">Si tu navegador muestra un cartel <b>Instalar app</b>, tocá ese cartel.</p>
+      <p class="note" id="install-https-note" hidden>El botón de instalar solo aparece cuando la página está en <b>https://</b>. Si ves esta página en <b>http://</b>, seguí los pasos de arriba.</p>
     </section>
 
     <section>
@@ -247,42 +251,32 @@
   <div id="toast" role="status" aria-live="polite"></div>
 
   <script>
-    /* ===== Enlaces de descarga: cambiá estas dos rutas ===== */
-    const LINKS = {
-      android: './downloads/ca7riel-paco-modo-papota.apk',
-      pc: './downloads/ca7riel-paco-setup.exe'
-    };
-
     (function () {
-      const toast = document.getElementById('toast');
-      let toastT = 0;
-      function say(text) {
-        toast.textContent = text;
-        toast.classList.add('on');
-        clearTimeout(toastT);
-        toastT = setTimeout(() => toast.classList.remove('on'), 3200);
+      // PWA: en Windows/Android el navegador puede ofrecer instalar la app web.
+      // En iOS no hay ese evento: quedan las instrucciones manuales de arriba.
+      const btn = document.getElementById('btn-install');
+      const httpsNote = document.getElementById('install-https-note');
+      if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+        httpsNote.hidden = false;
       }
-
-      function bind(id, url, label) {
-        const el = document.getElementById(id);
-        el.href = url;
-        // si el archivo todavía no está subido, avisamos sin mandar a una página 404
-        fetch(url, { method: 'HEAD' })
-          .then((r) => {
-            if (r.ok) return;
-            el.classList.add('soon');
-            const tag = el.querySelector('[data-role="tag"]');
-            if (tag) tag.textContent = 'PRÓXIMAMENTE';
-            el.addEventListener('click', (e) => {
-              e.preventDefault();
-              say('La descarga de ' + label + ' todavía no está subida. Mientras tanto, jugá la versión web.');
-            });
-          })
-          .catch(() => { /* file:// o sin red: dejamos el enlace como está */ });
-      }
-
-      bind('btn-android', LINKS.android, 'Android');
-      bind('btn-pc', LINKS.pc, 'PC');
+      let deferred = null;
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferred = e;
+        btn.hidden = false;
+      });
+      btn.addEventListener('click', async () => {
+        if (!deferred) return;
+        deferred.prompt();
+        try { await deferred.userChoice; } catch (_) {}
+        deferred = null;
+        btn.hidden = true;
+      });
+      window.addEventListener('appinstalled', () => {
+        deferred = null;
+        btn.hidden = true;
+        document.getElementById('install-instructions').textContent = 'App instalada. Buscá el icono MODO PAPOTA en el escritorio o en el inicio.';
+      });
     })();
   </script>
 </body>
