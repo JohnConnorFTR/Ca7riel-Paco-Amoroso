@@ -66,7 +66,8 @@
         { label: 'ELEGIR ZONA' },
         { label: 'OPCIONES' },
         { label: 'CONTROLES' },
-        { label: 'CRÉDITOS' }
+        { label: 'CRÉDITOS' },
+        { label: 'SALIR' }
       ];
       G.Audio.playMusic('title');
     },
@@ -86,7 +87,11 @@
         else if (this.sel === 3) G.game.go('zones');
         else if (this.sel === 4) G.game.go('options');
         else if (this.sel === 5) G.game.go('controls');
-        else G.game.go('credits');
+        else if (this.sel === 6) G.game.go('credits');
+        else if (this.sel === 7) {
+          // cierra la app instalada
+          window.close();
+        }
       }
     },
     draw(ctx) {
@@ -105,14 +110,13 @@
       G.textShadow(ctx, 'CA7RIEL & PACO', G.W / 2, 34, 28, '#ffe9a8', 'center', '#5a2a8a');
       G.textShadow(ctx, 'M O D O   P A P O T A', G.W / 2, 74, 12, '#8fd0ff', 'center', '#12183a');
 
-      drawMenu(ctx, this.items, this.sel, 70, 134, 18, 10);
+              drawMenu(ctx, this.items, this.sel, 70, 123, 17, 10);
       const total = (G.Save.data.totalLuz || 0);
       G.text(ctx, 'AURA TOTAL  ' + total, 14, 20, 8, total > 0 ? '#ffe08a' : '#6f6688');
       if (G.Save.data.finished) G.text(ctx, 'CAMPAÑA COMPLETADA', G.W - 14, 20, 8, '#9be6a0', 'right');
       if (document.body.classList.contains('touch')) {
         G.text(ctx, 'TOCÁ PARA ELEGIR · DESLIZÁ PARA MOVER', G.W / 2, G.uiBottom(22), 7, '#8d84ab', 'center');
       } else {
-        G.text(ctx, 'TOCÁ PARA ACTIVAR EL TECLADO', 14, G.uiBottom(18), 7, '#8d84ab');
         G.text(ctx, '↑ ↓  mover   ·   ENTER  elegir', G.W - 14, G.uiBottom(20), 7, '#8d84ab', 'right');
       }
               G.text(ctx, 'M  silencio', G.W - 14, G.uiBottom(30), 7, '#6f6688', 'right');

@@ -825,7 +825,8 @@
       const p = this.player, rp = this.partner;
       p.dead = false; p.deadT = 0; p.hp = 1; p.iframes = 120;
       p.vx = 0; p.vy = 0;
-      if (rp) { p.x = rp.x; p.y = rp.y - 4; }
+      if (rp && rp.y <= this.world.h) { p.x = rp.x; p.y = rp.y - 4; }
+      else { const s = this.findSafePos(); p.x = s.x; p.y = s.y; }
       this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 18, '#9be6a0', 2.2, { grav: -0.02 });
       G.Audio.sfx('unlock');
       this.dialogue('¡VOLVISTE CON 1 CORAZÓN!', 110);
@@ -854,6 +855,8 @@
       }
       if (m.t === 'bye') { this.netOffline('EL OTRO JUGADOR SALIÓ DE LA SALA'); return; }
       if (m.t === 'hp') {
+        // durante el hold tras revivir, un aviso viejo de hp=0 no debe matar al revivido
+        if (this._guestHold) return;
         const p = this.player;
         if (typeof m.hp === 'number' && m.hp !== p.hp) {
           if (m.hp < p.hp) { p.hurtTimer = 18; p.iframes = Math.max(p.iframes, 50); G.game.shake = 0.4; }
@@ -917,9 +920,12 @@
         // se sale solo si nunca llega uno vivo (mismo criterio que _reviveHold del host)
         if (this._guestHold) {
           this._guestHoldT = (this._guestHoldT || 0) + 1;
-          if (this._guestHoldT > 300) this._guestHold = false;
-          else if (m.g.dead || (typeof m.g.hp === 'number' && m.g.hp <= 0)) return;
-          else this._guestHold = false;
+          if (m.g.dead || (typeof m.g.hp === 'number' && m.g.hp <= 0)) {
+            // este snapshot viejo no se aplica; si nunca llega uno vivo, se libera el hold y aplica el siguiente
+            if (this._guestHoldT > 300) this._guestHold = false;
+            return;
+          }
+          this._guestHold = false;
         }
         if (typeof m.g.hp === 'number') {
           if (m.g.hp < p.hp) { p.hurtTimer = 18; p.iframes = Math.max(p.iframes, 40); G.game.shake = 0.4; }
@@ -974,8 +980,12 @@
       }
       const r = this.remote;
       if (r) {
-        rp.tx = r.x + (r.vx || 0) * 1.2;
-        rp.ty = r.y + (r.vy || 0) * 1.2;
+        if (typeof r.hp === 'number') this.remoteHp = r.hp;
+        // muerto no se mueve: su cadáver cae bajo el mundo y no debe arrastrar la posición del compañero
+        if (!r.dead && this.remoteHp > 0) {
+          rp.tx = r.x + (r.vx || 0) * 1.2;
+          rp.ty = r.y + (r.vy || 0) * 1.2;
+        }
         rp.dir = r.dir || 1;
         if ((r.ci === 0 || r.ci === 1 || r.ci === 2) && r.ci !== rp.ci) { rp.ci = r.ci; rp.cfg = G.CHARS[rp.ci] || rp.cfg; }
         rp.vx = r.vx || 0; rp.vy = r.vy || 0;
@@ -985,7 +995,6 @@
         rp.atkWeapon = r.weapon || 0;
         rp.papotaTimer = r.papotaTimer || 0;
         rp.iframes = r.iframes || 0;
-        if (typeof r.hp === 'number') this.remoteHp = r.hp;
         rp.dead = !!r.dead || this.remoteHp <= 0;
         if (rp.dead && !this.remoteDead) {
           // aviso una sola vez por caída: remoteDead pasa a true acá y vuelve a false al revivir
@@ -1003,6 +1012,8 @@
             this.remoteHp = 1; this.remoteDead = false; rp.dead = false; rp.deadT = 0;
             this.remoteFallT = 0;
             rp.tx = p.x; rp.ty = p.y - 4;
+            // directo, no solo el objetivo: si rp queda sobre el cadáver, el enemigo que lo mató lo baja a 0 al instante y reaparece muerto
+            rp.x = p.x; rp.y = p.y - 4; rp.iframes = 120;
             // revive al lado del host
             G.Net.send({ t: 'revive', hp: 1, x: Math.round(p.x), y: Math.round(p.y - 4) });
             this.dialogue('¡TU COMPAÑERO VOLVIÓ!', 90);
@@ -1124,6 +1135,29 @@
       }
       if (In.pressed('weapon') && p.weapon !== 0) sw(0);
       p.update(w, this.particles);
+      // caída al vacío (igual que el host): el invitado también la detecta, si no cae para siempre bajo el mundo
+      if (p.onGround && !p.dead) {
+        const sc2 = Math.floor((p.x + p.w / 2) / TILE);
+        const sr2 = Math.floor((p.y + p.h + 2) / TILE);
+        const uf2 = w.at(sc2, sr2);
+        if ((uf2 === '#' || uf2 === '-' || uf2 === 'b' || uf2 === '>' || uf2 === '<') && !w.overlapsSpike(p.x, p.y, p.w, p.h)) {
+          this.lastSafe = { x: p.x, y: p.y };
+        }
+      }
+      if (p.y > w.h + 60 && !p.dead) {
+        this.particles.burst(p.x + p.w / 2, p.y + p.h, 10, '#8fd0ff', 1.8);
+        const hpBefore2 = p.hp;
+        p.iframes = 0;
+        p.hurt(1, p.x, true);
+        if (p.hp < hpBefore2) this.addPopup(p.x + p.w / 2, w.h - 16, '-1 CORAZÓN', '#ff8a8a');
+        if (!p.dead && p.hp > 0) {
+          const safe2 = this.findSafePos();
+          p.x = safe2.x; p.y = safe2.y;
+          p.vx = 0; p.vy = 0;
+          p.iframes = 72;
+          this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 12, '#8fd0ff', 2.0, { grav: 0 });
+        }
+      }
       // Modo Papota del guest: el host manda cuánta barra tiene
       if ((In.pressed('super') || p.superRequested) && p.papota >= 100 && p.papotaTimer <= 0 && !p.dead) {
         p.papota = 0;
