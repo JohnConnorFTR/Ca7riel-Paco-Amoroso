@@ -37,6 +37,41 @@
   window.addEventListener('resize', resize);
   resize();
 
+  // Pantalla completa en la app instalada, como F11.
+  // El navegador solo la deja pedir con un toque o una tecla.
+  // Por eso lo intenta en el primer gesto y no molesta más si ya entró.
+  const isInstalledApp = () =>
+    matchMedia('(display-mode: fullscreen)').matches ||
+    matchMedia('(display-mode: standalone)').matches ||
+    matchMedia('(display-mode: window-controls-overlay)').matches ||
+    window.navigator.standalone === true;
+  let fsBusy = false;
+  function goFullscreen() {
+    if (fsBusy || document.fullscreenElement) return;
+    if (!isInstalledApp()) return;
+    const el = document.documentElement;
+    const req = el.requestFullscreen;
+    if (!req) return;
+    fsBusy = true;
+    let result;
+    try {
+      result = req.call(el, { navigationUI: 'hide' });
+    } catch (e) {
+      fsBusy = false;
+      return;
+    }
+    if (result && typeof result.catch === 'function') {
+      result.catch(() => { fsBusy = false; });
+    }
+  }
+  goFullscreen();
+  window.addEventListener('pointerdown', goFullscreen, { passive: true });
+  window.addEventListener('keydown', goFullscreen);
+  document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement) fsBusy = true;
+    resize();
+  });
+
   // el teclado solo responde si la página tiene el foco: se lo damos al tocar
   document.addEventListener('pointerdown', () => {
     window.focus();
