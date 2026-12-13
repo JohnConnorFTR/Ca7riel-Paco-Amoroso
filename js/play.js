@@ -756,6 +756,8 @@
       // por defecto: host = Ca7riel, guest = Paco
       if (!this.isHost) { p.ci = 1; p.cfg = G.CHARS[1]; }
       this.partner = new G.Player(p.x, p.y);
+      this.partner.tx = this.partner.x;
+      this.partner.ty = this.partner.y;
       this.partner.ci = this.isHost ? 1 : 0;
       this.partner.cfg = G.CHARS[this.partner.ci];
       this.partner.maxHp = p.maxHp;
@@ -778,6 +780,20 @@
       if (this.netLostT > 0) return;
       this.netLostMsg = (msg || 'SE CORTÓ LA CONEXIÓN').toUpperCase();
       this.netLostT = 260;
+    },
+
+    /* El compañero llega a saltos por la red: se mueve suave hacia el último dato. */
+    smoothPartner() {
+      const rp = this.partner;
+      if (!rp || rp.tx === undefined) return;
+      const dx = rp.tx - rp.x, dy = rp.ty - rp.y;
+      // salto grande (revivir, cambio de zona): se pega directo
+      if (Math.abs(dx) > 80 || Math.abs(dy) > 80) { rp.x = rp.tx; rp.y = rp.ty; return; }
+      // factor chico = más suave, factor grande = menos retraso
+      rp.x += dx * 0.32;
+      rp.y += dy * 0.32;
+      // la animación corre a 60 fps, no a la velocidad de los paquetes
+      rp.animT = (rp.animT || 0) + 1;
     },
 
     partnerAlive() { return !!(this.partner && !this.remoteDead); },
@@ -821,12 +837,12 @@
 
       const rp = this.partner;
       if (m.h && rp) {
-        if (rp.x === undefined || Math.abs(rp.x - m.h.x) > 80) { rp.x = m.h.x; rp.y = m.h.y; }
-        rp.x = G.lerp(rp.x, m.h.x, 0.5);
-        rp.y = G.lerp(rp.y, m.h.y, 0.5);
+        // la red solo fija el objetivo: el dibujo se suaviza cuadro a cuadro
+        rp.tx = m.h.x + (m.h.vx || 0) * 1.2;
+        rp.ty = m.h.y + (m.h.vy || 0) * 1.2;
+        rp.vx = m.h.vx || 0; rp.vy = m.h.vy || 0;
         rp.dir = m.h.dir || 1;
         if (m.h.ci !== rp.ci) { rp.ci = m.h.ci; rp.cfg = G.CHARS[rp.ci] || rp.cfg; }
-        rp.vx = m.h.vx || 0; rp.vy = m.h.vy || 0;
         rp.onGround = !!m.h.onGround;
         rp.attackTimer = m.h.attackTimer || 0;
         rp.atkDir = m.h.atkDir || 'side';
@@ -835,7 +851,6 @@
         rp.iframes = m.h.iframes || 0;
         if (typeof m.h.hp === 'number') this.partnerHp = m.h.hp;
         rp.dead = !!m.h.dead;
-        rp.animT = (rp.animT || 0) + 1;
       }
       if (m.en) {
         for (let i = 0; i < this.enemies.length && i < m.en.length; i++) {
@@ -907,8 +922,8 @@
       }
       const r = this.remote;
       if (r) {
-        rp.x = G.lerp(rp.x, r.x, 0.5);
-        rp.y = G.lerp(rp.y, r.y, 0.5);
+        rp.tx = r.x + (r.vx || 0) * 1.2;
+        rp.ty = r.y + (r.vy || 0) * 1.2;
         rp.dir = r.dir || 1;
         if ((r.ci === 0 || r.ci === 1 || r.ci === 2) && r.ci !== rp.ci) { rp.ci = r.ci; rp.cfg = G.CHARS[rp.ci] || rp.cfg; }
         rp.vx = r.vx || 0; rp.vy = r.vy || 0;
@@ -918,7 +933,6 @@
         rp.atkWeapon = r.weapon || 0;
         rp.papotaTimer = r.papotaTimer || 0;
         rp.iframes = r.iframes || 0;
-        rp.animT = (rp.animT || 0) + 1;
         if (typeof r.hp === 'number') this.remoteHp = r.hp;
         rp.dead = !!r.dead || this.remoteHp <= 0;
         if (rp.dead && !this.remoteDead) { this.remoteDead = true; rp.deadT = 0; this.remoteFallT = 0; this.dialogue('¡TU COMPAÑERO CAYÓ!', 90); }
@@ -985,7 +999,7 @@
       }
       // snapshot ~20 Hz al guest
       this.netAcc++;
-      if (this.netAcc >= 3) {
+      if (this.netAcc >= 2) {
         this.netAcc = 0;
         const en = this.enemies.map((e) => [Math.round(e.x * 10) / 10, Math.round(e.y * 10) / 10, Math.round(e.hp), e.dead ? 1 : 0]);
         const pick = this.pickups.map((k) => (k.taken ? '1' : '0')).join('');
@@ -1068,7 +1082,7 @@
         if (pop.life <= 0) this.popups.splice(i, 1);
       }
       this.netAcc++;
-      if (this.netAcc >= 3) {
+      if (this.netAcc >= 2) {
         this.netAcc = 0;
         G.Net.send({
           t: 'p',
@@ -1085,6 +1099,7 @@
       const rp = this.partner;
       if (!rp) return;
       if (rp.dead && (rp.deadT || 0) > 200) return;
+      this.smoothPartner();
       const real = this.player;
       this.player = rp;
       this.drawPlayer(ctx);
