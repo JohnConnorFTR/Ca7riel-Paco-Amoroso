@@ -93,7 +93,7 @@
       this.hints = [
         { at: 90, text: '← →  —  MOVERSE' },
         { at: 240, text: 'ESPACIO  —  SALTAR' },
-        { at: 400, text: 'Q ATRÁS · W ADELANTE  —  CAMBIAR' }
+        { at: 400, text: 'CAMBIAR PERSONAJE  —  (Q/W)' }
       ];
       this.beatTutorial = false;
       this.beatTutorialDone = false;
@@ -180,6 +180,7 @@
     update() {
       const In = G.Input;
       this.time++;
+      this.syncCharLock();
       if (this.online && !this.isHost) { this.updateGuest(); return; }
 
       if (In.pressed('pause') || (this.state === 'play' && In.pressed('back'))) {
@@ -489,6 +490,8 @@
         if (p.ci === 0) { inst = p.hasGuitar ? 'GUITARRA' : 'PUÑO'; name = 'CA7RIEL'; }
         else if (p.ci === 1) { inst = p.hasBass ? 'BOMBO' : 'PUÑO'; name = 'PACO'; }
         else { inst = 'BOCINAS'; name = 'BETO'; }
+        // online: sin nombres de personajes, se usa el número de jugador
+        if (this.online) name = this.isHost ? 'JUGADOR 1' : 'JUGADOR 2';
         this.dialogue(name + ' · ' + inst, 55);
         const pcol = p.ci === 2 ? (p.swapBeat ? '#ffcf5c' : '#5ff5b0') : (p.swapBeat ? '#ffe9a0' : '#9f7ae0');
         this.particles.burst(cx, cy, p.swapBeat ? 22 : 10, pcol, p.swapBeat ? 3 : 1.8, { grav: 0 });
@@ -768,7 +771,7 @@
       Net.onData = (m) => this.netData(m);
       Net.onStatus = (state, err) => { if (state === 'error') this.netOffline(err); };
       Net.onReady = null;
-      this.dialogue(this.isHost ? 'SALA ONLINE: SOS CA7RIEL' : 'SALA ONLINE: SOS PACO', 140);
+      this.dialogue(this.isHost ? 'SALA ONLINE: SOS JUGADOR 1' : 'SALA ONLINE: SOS JUGADOR 2', 140);
     },
 
     netOffline(msg) {
@@ -997,6 +1000,23 @@
       }
     },
 
+    /* online: cada jugador bloquea el personaje del compañero */
+    syncCharLock() {
+      const p = this.player;
+      if (!p) return;
+      if (!this.online || !this.partner) { p.lockChars = null; return; }
+      p.lockChars = [this.partner.ci];
+      // si los dos cambiaron a la vez, el invitado cede y busca otro libre
+      if (!this.isHost && p.ci === this.partner.ci) {
+        const maxChar = (G.Save && G.Save.data && G.Save.data.hasBeto) ? 3 : 2;
+        for (let i = 0; i < maxChar; i++) {
+          if (i !== this.partner.ci) { p.ci = i; p.cfg = G.CHARS[i]; break; }
+        }
+        p.attackTimer = 0;
+        this.dialogue('ESE PERSONAJE ES DE TU COMPAÑERO', 70);
+      }
+    },
+
     updateGuest() {
       const In = G.Input, p = this.player, w = this.world;
       if (this.netLostT > 0) {
@@ -1071,7 +1091,7 @@
       this.player = real;
       // marca del compañero
       ctx.globalAlpha = 0.75;
-      G.textShadow(ctx, this.isHost ? 'PACO' : 'CA7RIEL', Math.round(rp.x + rp.w / 2), Math.round(rp.y - 10), 6, this.isHost ? '#ffd873' : '#8fd0ff', 'center');
+      G.textShadow(ctx, this.isHost ? 'JUGADOR 2' : 'JUGADOR 1', Math.round(rp.x + rp.w / 2), Math.round(rp.y - 10), 6, this.isHost ? '#ffd873' : '#8fd0ff', 'center');
       ctx.globalAlpha = 1;
     },
 
@@ -1701,7 +1721,7 @@
           ctx.fillRect(x, 53, G.textWidth(ch.name, 7), 1);
         }
       }
-      G.text(ctx, 'Q ATRÁS · W ADELANTE', 8 + maxChar * 56 + 4, 44, 7, '#8d84ab');
+      G.text(ctx, '(Q/W)', 8 + maxChar * 56 + 4, 44, 7, '#8d84ab');
       // arma equipada
       if (p.hasGuitar || p.hasBass) {
         const wname = p.weapon === 1 ? 'GUITARRA' : (p.weapon === 2 ? 'BAJO' : 'PUÑO');

@@ -433,7 +433,7 @@
         'SALTAR  ESPACIO',
         'ATACAR  D',
         'INSTRUMENTO  A ALTERNA · S PUÑO',
-        'CAMBIAR  Q ATRÁS · W ADELANTE',
+        'CAMBIAR  (Q/W)',
         'IMPULSO  E',
         'MODO PAPOTA  <F>',
         'PAUSA  ESC',
@@ -442,7 +442,7 @@
       tutorial: {
         run: '← → para moverte',
         jump: 'ESPACIO para saltar',
-        swap: 'Q para cambiar de personaje',
+        swap: '(Q/W) para cambiar de personaje',
         attack: 'C para atacar (en el beat pega doble)'
       }
     }

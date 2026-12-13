@@ -175,6 +175,7 @@
     }
     if (this.dashTapT > 0) this.dashTapT--;
     this.swapped = false;
+    this.swapBlocked = false;
     this.superRequested = false;
 
     if (this.dead) {
@@ -193,16 +194,33 @@
     const swapDir = In.pressed('swap') ? -1 : (In.pressed('swapNext') ? 1 : 0);
     if (swapDir !== 0 && this.swapCd <= 0) {
       const maxChar = (G.Save && G.Save.data && G.Save.data.hasBeto) ? 3 : 2;
-      this.ci = (this.ci + swapDir + maxChar) % maxChar;
-      this.cfg = CHARS[this.ci];
-      this.swapCd = 14;
-      this.iframes = Math.max(this.iframes, 8);
-      this.attackTimer = 0;
-      this.swapped = true;
-      this.swapBeat = G.Audio.onBeat(0.2);
-      G.Audio.sfx(this.ci === 1 ? 'dbljump' : 'jump');
-      const swapCol = this.ci === 0 ? '#8fd0ff' : (this.ci === 1 ? '#ffd873' : '#5ff5b0');
-      fx.burst(this.x + this.w / 2, this.y + this.h / 2, 14, swapCol, 2.4, { grav: 0 });
+      // personajes que el compañero ya tiene (solo en partida online)
+      const locked = (this.lockChars && this.lockChars.length) ? this.lockChars : null;
+      let next = this.ci;
+      if (locked) {
+        // se busca el primero libre en la dirección elegida
+        for (let i = 1; i <= maxChar; i++) {
+          const cand = (this.ci + swapDir * i + maxChar * 2) % maxChar;
+          if (locked.indexOf(cand) < 0) { next = cand; break; }
+        }
+      } else next = (this.ci + swapDir + maxChar) % maxChar;
+      if (next === this.ci) {
+        // el compañero ya tiene ese personaje: no se puede repetir
+        this.swapCd = 14;
+        this.swapBlocked = true;
+        G.Audio.sfx('back');
+      } else {
+        this.ci = next;
+        this.cfg = CHARS[this.ci];
+        this.swapCd = 14;
+        this.iframes = Math.max(this.iframes, 8);
+        this.attackTimer = 0;
+        this.swapped = true;
+        this.swapBeat = G.Audio.onBeat(0.2);
+        G.Audio.sfx(this.ci === 1 ? 'dbljump' : 'jump');
+        const swapCol = this.ci === 0 ? '#8fd0ff' : (this.ci === 1 ? '#ffd873' : '#5ff5b0');
+        fx.burst(this.x + this.w / 2, this.y + this.h / 2, 14, swapCol, 2.4, { grav: 0 });
+      }
     }
 
     // modificadores propios de la zona
