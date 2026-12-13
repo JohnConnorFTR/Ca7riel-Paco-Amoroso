@@ -1,0 +1,13 @@
+{
+  "appId": "com.johnconnor.papota",
+  "appName": "MODO PAPOTA",
+  "webDir": ".",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#07050e"
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

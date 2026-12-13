@@ -1,0 +1,1868 @@
+/* LUMEN — escena de juego */
+(function () {
+  const G = window.G;
+  const TILE = 16;
+
+  const P = {
+    enter(data) {
+      this.levelIndex = G.clamp(data.level || 0, 0, G.Levels.count - 1);
+      this.def = G.Levels.build(this.levelIndex);
+      this.world = new G.World(this.def);
+      this.world.def = this.def;
+      this.particles = new G.Particles();
+      this.enemies = [];
+      this.projectiles = [];
+      this.pickups = [];
+      this.popups = [];
+      this.gotVinilo = false;
+      this.portal = null;
+      this.boss = null;
+      this.time = 0;
+      this.state = 'play';
+      this.stateT = 0;
+      this.hitSet = new Set();
+      this.dialogueText = null;
+      this.dialogueT = 0;
+      this.bannerT = 150;
+      if (this.def.dark) {
+        const arr = (G.Story.banter && G.Story.banter.dark) || [];
+        if (arr.length) this.dialogue(arr[Math.floor(Math.random() * arr.length)], 90);
+      }
+      this.pauseSel = 0;
+      this.deadSel = 0;
+      this.deaths = 0;
+      this.beltHint = false;
+      this.fastEnemyHintT = 0;
+      this.beatHintShown = false;
+      this.comboHintShown = false;
+      this.kills = 0;
+      this.soundSeq = 0;
+      // construir orden de secuencia sonora por posicion (izquierda a derecha)
+      this.soundSeqOrder = [];
+      const sTiles = [];
+      for (let r = 0; r < this.world.rows.length; r++)
+        for (let c = 0; c < (this.world.rows[r] || '').length; c++)
+          if (this.world.at(c, r) === 's') sTiles.push({ c, r });
+      sTiles.sort((a, b) => a.c - b.c || a.r - b.r);
+      this.soundSeqOrder = sTiles.map(t => t.c + ',' + t.r);
+
+      const lv = this.levelIndex;
+      const p = new G.Player(32, 100);
+      p.abilities.double = lv >= 2;
+      p.abilities.dash = lv >= 1;
+      p.abilities.fire = false;
+      p.maxHp = 3 + (lv >= 4 ? 1 : 0);
+      p.hp = p.maxHp;
+      // recuperar armas desbloqueadas (segun historia completada)
+      p.hasGuitar = !!G.Save.data.hasGuitar;
+      p.hasBass = !!G.Save.data.hasBass;
+      p.weapon = G.Save.data.weapon || (p.hasBass ? 2 : (p.hasGuitar ? 1 : 0));
+      if (p.luz < 2) p.luz = 2;
+      if (!p.hasGuitar && p.weapon === 1) p.weapon = 0;
+      if (!p.hasBass && p.weapon === 2) p.weapon = p.hasGuitar ? 1 : 0;
+      G.Save.data.hasGuitar = p.hasGuitar;
+      G.Save.data.hasBass = p.hasBass;
+      G.Save.data.weapon = p.weapon;
+      if (p.ci >= (G.Save.data.hasBeto ? 3 : 2)) { p.ci = 0; p.cfg = G.CHARS[0]; }
+      G.freqMode = p.weapon === 2 ? 2 : (p.weapon === 1 ? 1 : 0);
+      let startX = 40, startY = 100;
+      this.def.spawns.forEach((s) => {
+        if (s.type === 'P') { startX = s.x; startY = s.y + 16 - p.h; }
+        else if (/^[1-9BCZA]$/.test(s.type)) {
+          const e = new G.Enemy(s.type, s.x, s.y);
+          if (this.def.bossName) e.bossName = this.def.bossName;
+          this.enemies.push(e);
+          if (s.type === 'B' || s.type === 'C' || s.type === 'Z' || s.type === 'A') this.boss = e;
+        } else if (s.type === 'o') {
+          this.pickups.push({ type: 'mota', x: s.x + 2, y: s.y + 2, w: 12, h: 12, t: Math.random() * 60, taken: false });
+        } else if (s.type === 'h') {
+          this.pickups.push({ type: 'heart', x: s.x + 1, y: s.y + 3, w: 14, h: 13, t: 0, taken: false });
+        } else if (s.type === 'L') {
+          this.pickups.push({ type: 'farol', x: s.x, y: s.y - 18, w: 16, h: 34, t: 0, taken: false, lit: false });
+        } else if (s.type === 'E') {
+          this.pickups.push({ type: 'portal', x: s.x - 12, y: s.y - 36, w: 40, h: 52, t: 0, taken: false });
+        } else if (s.type === 'V') {
+          this.pickups.push({ type: 'vinilo', x: s.x + 1, y: s.y + 1, w: 14, h: 14, t: Math.random() * 40, taken: false });
+        } 
+      });
+      p.x = startX; p.y = startY;
+      this.player = p;
+      this.spawnPoint = { x: startX, y: startY };
+      this.lastSafe = { x: startX, y: startY };
+      this.cam = { x: G.clamp(p.x - G.W / 2, 0, Math.max(0, this.world.w - G.W)), y: G.clamp(p.y - 150, 0, Math.max(0, this.world.h - G.H)) };
+      this.hints = [
+        { at: 90, text: '← →  —  MOVERSE' },
+        { at: 240, text: 'ESPACIO  —  SALTAR' },
+        { at: 400, text: 'Q ATRÁS · W ADELANTE  —  CAMBIAR' }
+      ];
+      this.beatTutorial = false;
+      this.beatTutorialDone = false;
+      this.comboTutorialDone = false;
+      this.hintIndex = 0;
+      this.netInit(data);
+      G.Audio.playMusic(this.def.music);
+      G.Save.data.level = Math.max(G.Save.data.level || 0, this.levelIndex);
+      G.Save.write();
+    },
+
+    leave() {
+      const btn = document.getElementById('tsuper');
+      if (btn) btn.classList.remove('ready');
+      if (this.online) {
+        // el compañero se queda sin partida: se avisa y se cierra la sala
+        if (G.Net) G.Net.leave(true);
+        this.online = false;
+      }
+    },
+
+    dialogue(text, t) { this.dialogueText = text; this.dialogueT = t || 100; },
+
+    addPopup(x, y, text, color) {
+      if (this.popups.length > 48) this.popups.shift();
+      this.popups.push({ x, y, vy: -0.85, text: String(text), color: color || '#ffffff', life: 36, max: 36 });
+    },
+
+    addPapota(amount) {
+      const p = this.player;
+      if (!p || p.papotaTimer > 0 || p.dead) return;
+      p.papota = Math.min(100, (p.papota || 0) + amount);
+    },
+
+    isSafePos(x, y) {
+      const p = this.player, w = this.world;
+      const b = w.boxes(x, y, p.w, p.h);
+      for (let r = b.r0; r <= b.r1; r++)
+        for (let c = b.c0; c <= b.c1; c++)
+          if (w.solid(c, r)) return false;
+      if (w.overlapsSpike(x, y, p.w, p.h)) return false;
+      const sc = Math.floor((x + p.w / 2) / TILE);
+      const sr = Math.floor((y + p.h + 2) / TILE);
+      const ch = w.at(sc, sr);
+      return ch === '#' || ch === '-' || ch === 'b' || ch === '>' || ch === '<';
+    },
+
+    findSafePos() {
+      if (this.lastSafe && this.isSafePos(this.lastSafe.x, this.lastSafe.y)) return this.lastSafe;
+      if (this.lastSafe) {
+        for (let d = 1; d <= 4; d++) {
+          for (const s of [-1, 1]) {
+            const tx = this.lastSafe.x + s * d * TILE;
+            const ty = this.lastSafe.y;
+            if (tx >= 8 && tx + this.player.w <= this.world.w - 8 && this.isSafePos(tx, ty)) {
+              return { x: tx, y: ty };
+            }
+          }
+        }
+      }
+      return this.spawnPoint;
+    },
+
+    calcRank() {
+      const secs = Math.floor(this.time / 60);
+      if (this.deaths === 0 && (this.gotVinilo || secs <= 65)) return 'S';
+      if (this.deaths <= 1) return 'A';
+      return 'B';
+    },
+
+    respawn() {
+      const p = this.player;
+      p.dead = false; p.deadT = 0; p.iframes = 90;
+      p.hp = p.maxHp;
+      p.x = this.spawnPoint.x; p.y = this.spawnPoint.y;
+      p.vx = 0; p.vy = 0;
+      this.state = 'play';
+      this.cam.x = G.clamp(p.x - G.W / 2, 0, Math.max(0, this.world.w - G.W));
+      this.cam.y = G.clamp(p.y - 150, 0, Math.max(0, this.world.h - G.H));
+      G.Audio.playMusic(this.def.music);
+    },
+
+    update() {
+      const In = G.Input;
+      this.time++;
+      if (this.online && !this.isHost) { this.updateGuest(); return; }
+
+      if (In.pressed('pause') || (this.state === 'play' && In.pressed('back'))) {
+        if (this.state === 'play') { this.state = 'pause'; this.pauseSel = 0; G.Audio.duck(999, 0.35); G.Audio.sfx('select'); }
+        else if (this.state === 'pause') { this.state = 'play'; G.Audio.applyVolumes(); G.Audio.sfx('select'); }
+      }
+
+      if (this.state === 'pause') { this.updatePause(); return; }
+      // hitstop: congelar el juego unos frames al conectar un golpe (juice)
+      if (G.game.hitstop > 0) { G.game.hitstop--; return; }
+      if (this.state === 'dead') { this.updateDead(); return; }
+      if (this.state === 'clear') {
+        this.stateT++;
+        this.particles.update();
+        for (let i = this.popups.length - 1; i >= 0; i--) {
+          const pop = this.popups[i];
+          pop.y += pop.vy; pop.vy *= 0.94; pop.life--;
+          if (pop.life <= 0) this.popups.splice(i, 1);
+        }
+        this.updateCamera(0.06);
+        if (this.stateT > 150) this.finishLevel();
+        return;
+      }
+
+      const p = this.player, w = this.world;
+
+      // aviso de zona
+      if (this.bannerT > 0) this.bannerT--;
+
+      // pistas del tutorial (movimiento: por tiempo)
+      if (this.levelIndex === 0 && this.hintIndex < this.hints.length) {
+        const h = this.hints[this.hintIndex];
+        if (this.time > h.at) { this.dialogue(h.text, 150); this.hintIndex++; }
+      }
+      // tutorial de beat: aparece al llegar al primer enemigo, se queda hasta que el jugador pegue en el pulso
+      if (this.levelIndex === 0 && this.time > 560 && !this.beatTutorialDone) {
+        if (!this.beatTutorial) {
+          this.beatTutorial = true;
+          this.dialogue('ATACÁ EN EL PULSO: DAÑO DOBLE', 220);
+        }
+      }
+      // tutorial de combo: aparece después del beat, se queda hasta que el jugador encadene 2 golpes
+      if (this.levelIndex === 0 && this.beatTutorialDone && this.time > 900 && !this.comboTutorialDone) {
+        if (!this.comboTutorial) {
+          this.comboTutorial = true;
+          this.dialogue('COMBO: GOLPES SEGUIDOS SUMAN DAÑO', 220);
+        }
+      }
+      if (this.dialogueT > 0) this.dialogueT--;
+
+      // cambio de arma (A alterna instrumentos, S puño): cambia y dispara en un gesto
+      const trySwitchWeapon = (target) => {
+        if (target === 1 && !p.hasGuitar) return false;
+        if (target === 2 && !p.hasBass) return false;
+        const changed = p.weapon !== target;
+        p.weapon = target;
+        if (changed) {
+          G.Save.data.weapon = target; G.Save.write();
+          G.Audio.sfx('weapon');
+          this.dialogue(target === 1 ? 'GUITARRA EQUIPADA' : (target === 2 ? 'BAJO EQUIPADO' : 'PUÑO EQUIPADO'), 45);
+          G.game.flash = 1;
+          this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 12, target === 1 ? '#6ef7ff' : (target === 2 ? '#ffd34e' : '#ffffff'), 2, { grav: 0 });
+          G.freqMode = target;
+        }
+        return true;
+      };
+      if (In.pressed('weapon1')) {
+        // A alterna entre los instrumentos ya desbloqueados
+        if (p.hasGuitar && p.hasBass) { if (trySwitchWeapon(p.weapon === 1 ? 2 : 1)) p.forceAttack = true; }
+        else if (p.hasGuitar) { if (trySwitchWeapon(1)) p.forceAttack = true; }
+        else if (p.hasBass) { if (trySwitchWeapon(2)) p.forceAttack = true; }
+      }
+      if (In.pressed('weapon') && p.weapon !== 0) { if (trySwitchWeapon(0)) p.forceAttack = true; }
+
+      p.update(w, this.particles);
+
+      // activar Modo Papota cuando la barra llega al 100%
+      if ((In.pressed('super') || p.superRequested) && p.papota >= 100 && p.papotaTimer <= 0 && !p.dead) {
+        p.papota = 0;
+        p.papotaTimer = 840;
+        p.papotaHits = 0;
+        p.iframes = Math.max(p.iframes, 24);
+        const pcx = p.x + p.w / 2, pcy = p.y + p.h / 2;
+        G.game.shake = 0.6;
+        G.game.flash = 2;
+        G.Audio.sfx('boss');
+        this.particles.burst(pcx, pcy, 28, '#ffe08a', 3.4, { grav: 0 });
+        this.particles.burst(pcx, pcy, 18, '#ff4d8d', 2.8, { grav: 0 });
+        this.enemies.forEach((e) => {
+          if (e.dead) return;
+          if (G.dist(pcx, pcy, e.x + e.w / 2, e.y + e.h / 2) < 110) {
+            const hpBefore = e.hp;
+            e.hurt(3, this.particles);
+            const dealt = Math.max(0, hpBefore - e.hp);
+            if (dealt > 0) this.addPopup(e.x + e.w / 2, e.y - 4, '-' + dealt, '#ffe08a');
+            if (e.kind !== 'boss') {
+              const pushDir = (e.x + e.w / 2 >= pcx) ? 1 : -1;
+              e.vx = pushDir * 3.8; e.vy = -2.0;
+            }
+            if (e.dead) { G.game.hitstop = Math.max(G.game.hitstop, 4); }
+          }
+        });
+        this.dialogue('¡MODO PAPOTA ACTIVADO!', 70);
+      }
+
+      // actualizar visibilidad del botón táctil de Modo Papota
+      const tsuper = document.getElementById('tsuper');
+      if (tsuper) tsuper.classList.toggle('ready', this.state === 'play' && p.papota >= 100 && p.papotaTimer <= 0 && !p.dead);
+
+      // tutorial de combo: al encadenar el primer combo se explica
+      if (!this.comboHintShown && p.comboCount >= 2) {
+        this.comboHintShown = true;
+        this.comboTutorialDone = true;
+        this.comboTutorial = false;
+        this.dialogue('¡COMBO! GOLPES SEGUIDOS SUMAN DAÑO', 90);
+      }
+      // banter al cambiar de personaje
+      if (p.swapped && this.dialogueT <= 0) {
+        const arr = (G.Story.banter && G.Story.banter.swap) || [];
+        if (arr.length) this.dialogue(arr[Math.floor(Math.random() * arr.length)], 55);
+      }
+      // banter en combo (después del tutorial)
+      if (this.comboHintShown && p.comboCount >= 2 && p.comboTimer === (p.ci === 0 ? 22 : 40) && this.dialogueT <= 0) {
+        const arr = (G.Story.banter && G.Story.banter.combo) || [];
+        if (arr.length && Math.random() < 0.4) this.dialogue(arr[Math.floor(Math.random() * arr.length)], 55);
+      }
+
+      // primera cinta transportadora: aviso único
+      if (p.onGround && !this.beltHint) {
+        const bc = Math.floor((p.x + p.w / 2) / TILE), br = Math.floor((p.y + p.h + 2) / TILE);
+        const bt = w.at(bc, br);
+        if (bt === '>' || bt === '<') { this.beltHint = true; this.dialogue('LA CINTA CORPORATIVA TE EMPUJA', 110); }
+      }
+      // sugerir Ca7riel frente a enemigos rápidos cuando se juega con Paco
+      if (p.ci === 1) {
+        const nearFast = this.enemies.some((e) => !e.dead && (e.kind === 'polilla' || e.kind === 'parasito' || e.kind === 'eco') && G.dist(p.x + p.w / 2, p.y + p.h / 2, e.x + e.w / 2, e.y + e.h / 2) < 130);
+        this.fastEnemyHintT = nearFast ? (this.fastEnemyHintT || 0) + 1 : 0;
+        if (this.fastEnemyHintT === 50) this.dialogue('CA7RIEL ES MÁS ÁGIL (Q)', 100);
+      } else { this.fastEnemyHintT = 0; }
+
+      // ruta de eco: pisar los escalones en orden
+      if (!this.echoSteps) {
+        const es = [];
+        for (let r = 0; r < this.world.rows.length; r++)
+          for (let c = 0; c < (this.world.rows[r] || '').length; c++)
+            if (this.world.at(c, r) === 'e') es.push({ c, r });
+        es.sort((a, b) => a.c - b.c || a.r - b.r);
+        this.echoSteps = es;
+        this.echoProgress = 0;
+        this.lastEchoCell = '';
+      }
+      const epc = Math.floor((p.x + p.w / 2) / TILE);
+      const epr = Math.floor((p.y + p.h - 1) / TILE);
+      const ecell = epc + ',' + epr;
+      if (this.world.at(epc, epr) === 'e' && ecell !== this.lastEchoCell) {
+        this.lastEchoCell = ecell;
+        const eidx = this.echoSteps.findIndex((s) => s.c === epc && s.r === epr);
+        if (eidx === this.echoProgress) {
+          this.echoProgress++;
+          this.particles.burst(epc * TILE + 8, epr * TILE + 8, 10, '#b8a0ff', 2);
+          G.Audio.sfx('coin');
+          if (this.echoProgress >= this.echoSteps.length && this.echoSteps.length > 0) {
+            for (let r = 0; r < this.world.rows.length; r++)
+              for (let c = 0; c < this.world.rows[r].length; c++)
+                if (this.world.at(c, r) === 'D') this.world.breakTile(c, r);
+            this.dialogue('¡RUTA DE ECO COMPLETA!', 80);
+            G.Audio.sfx('unlock');
+          }
+        } else if (eidx > this.echoProgress) {
+          this.echoProgress = 0;
+          this.lastEchoCell = '';
+          this.dialogue('ORDEN INCORRECTO', 40);
+        }
+      }
+      if (this.world.at(epc, epr) !== 'e') this.lastEchoCell = '';
+
+
+      // ataque
+      const cfg = p.cfg;
+      if (p.attackTimer === cfg.atkFrames) this.hitSet.clear();
+      // guitarra (1) y bajo (2) desbloqueados: además del golpe normal, disparan proyectil de mayor alcance y daño
+      if (((p.atkWeapon === 1 && p.hasGuitar) || (p.atkWeapon === 2 && p.hasBass)) && p.attackTimer === cfg.atkFrames && !p.dead) {
+        // direccion: combina teclas arriba/abajo con izquierda/derecha para diagonal
+        let hx = 0, hy = 0;
+        if (In.held('up')) hy = -1;
+        else if (In.held('down')) hy = 1;
+        if (In.held('left')) hx = -1;
+        else if (In.held('right')) hx = 1;
+        if (hx === 0 && hy === 0) { hx = p.dir; }
+        const len = Math.hypot(hx, hy) || 1;
+        const speed = 7.5;
+        const vx = (hx / len) * speed;
+        const vy = (hy / len) * speed;
+        const sx = p.x + p.w / 2 + (vx > 0 ? 8 : (vx < 0 ? -8 : 0));
+        const sy = p.y + p.h / 2 + (vy > 0 ? 8 : (vy < 0 ? -8 : 0));
+        const isBass = p.atkWeapon === 2;
+        const prDmg = isBass ? (p.atkCharged ? 3 : 2) : 3;
+        const prCol = isBass ? (p.atkCharged ? '#ffd34e' : '#7fb8c9') : '#6ef7ff';
+        const prRad = isBass ? (p.atkCharged ? 8 : 6) : 7;
+        const prLife = isBass ? 90 : 85;
+        this.projectiles.push({ x: sx, y: sy, vx: vx, vy: vy, r: prRad, life: prLife, dmg: prDmg, friendly: true, wave: true, color: prCol, pierce: isBass, dir: p.atkDir, waveT: 0 });
+        G.Audio.sfx('orb');
+      }
+      if (p.attackTimer >= cfg.hitFrom && p.attackTimer <= cfg.hitTo && !p.dead) {
+        const box = p.attackBox();
+        const onBeat = G.Audio.onBeat(0.2) || p.papotaTimer > 0;
+        const dmg = p.atkWeapon === 1 ? 2 : cfg.dmg;
+        // acoplado: atacar cerca de parlante/eco carga golpe extra
+        const bc = Math.floor(box.x / TILE), br = Math.floor(box.y / TILE);
+        let coupled = false;
+        for (let rr = br - 1; rr <= br + 2; rr++)
+          for (let cc = bc - 1; cc <= bc + 2; cc++)
+            if (this.world.at(cc, rr) === 'b' || this.world.at(cc, rr) === 'r') coupled = true;
+        for (const e of this.enemies) {
+          if (e.kind === 'eco' && !e.dead && G.dist(box.x + box.w/2, box.y + box.h/2, e.x + e.w/2, e.y + e.h/2) < 48) coupled = true;
+        }
+        const finalDmg = coupled ? dmg + 1 : dmg;
+        this.enemies.forEach((e) => {
+          if (e.dead || this.hitSet.has(e)) return;
+          if (G.aabb(box, e)) {
+            this.hitSet.add(e);
+            p.comboHit = true;
+            const comboBonus = (p.atkWeapon !== 2) ? Math.max(0, p.comboCount - 1) : 0;
+            const hpBefore = e.hp;
+            e.hurt((finalDmg + comboBonus) * (onBeat ? 2 : 1), this.particles);
+            const dealt = Math.max(0, hpBefore - e.hp);
+            // puño o guitarra regeneran +1 luz al conectar (flujo natural hasta 20)
+            if ((p.atkWeapon === 0 || p.atkWeapon === 1) && p.luz < 20) p.luz++;
+            this.addPapota(onBeat ? 18 : 8);
+            if (e.dead) this.addPapota(12);
+            if (dealt > 0) this.addPopup(e.x + e.w / 2, e.y - 4, '-' + dealt, onBeat ? '#ffe08a' : '#ffffff');
+            if (p.comboCount >= 2) this.addPopup(e.x + e.w / 2, e.y - 14, 'COMBO x' + p.comboCount, '#6ef7ff');
+            G.game.hitstop = e.dead ? Math.max(G.game.hitstop, 4) : (onBeat ? 5 : 3);
+            G.game.flash = 1;
+            // Paco: golpe pesado empuja al enemigo; Beto: onda de trompeta empuja levemente (sin empujar jefes fuera de la arena)
+            if (p.ci === 1 && e.kind !== 'boss') {
+              const pushDir = (e.x + e.w / 2 > p.x + p.w / 2) ? 1 : -1;
+              e.vx = pushDir * 3.4; e.vy = -1.8;
+            } else if (p.ci === 2 && e.kind !== 'boss') {
+              const pushDir = (e.x + e.w / 2 > p.x + p.w / 2) ? 1 : -1;
+              e.vx = pushDir * 1.8; e.vy = -0.8;
+            }
+            if (p.atkDir === 'down' && !p.onGround) {
+              p.vy = Math.min(p.vy, p.ci === 1 ? -4 : -6.5);
+              p.jumps = Math.min(p.jumps, 1);
+              p.dashUsed = 0;
+            }
+            if (onBeat && p.ci === 0) { p.attackCd = Math.min(p.attackCd, 8); }
+            if (onBeat) {
+              G.Audio.sfx('coin');
+              G.Audio.duck(0.16, 0.3);
+              this.particles.burst(e.x + e.w / 2, e.y + e.h / 2, 8, '#ffe9a0', 2.2, { grav: 0 });
+              this.addPopup(e.x + e.w / 2 + 12, e.y - 10, 'BEAT!', '#ff9a4c');
+              this.beatHintShown = true;
+              this.beatTutorialDone = true;
+              this.beatTutorial = false;
+            }
+            G.game.shake = e.dead ? Math.max(G.game.shake, 0.25) : (onBeat ? 0.4 : 0.25);
+          }
+        });
+        this.breakTiles(box);
+        // Paco: pisotón en el aire crea onda de choque
+        if (p.ci === 1 && p.atkDir === 'down' && !p.onGround && !p.downShockDone) {
+          p.downShockDone = true;
+          const cx = p.x + p.w / 2, cy = p.y + p.h;
+          this.enemies.forEach((e) => {
+            if (e.dead) return;
+            if (G.dist(cx, cy, e.x + e.w / 2, e.y + e.h / 2) < 74) {
+              e.hurt(2, this.particles); G.game.hitstop = 4; G.game.flash = 1;
+              if (e.kind !== 'boss') {
+                const pushDir = (e.x + e.w / 2 > cx) ? 1 : -1;
+                e.vx = pushDir * 4.2; e.vy = -3.2;
+              }
+            }
+          });
+          const c0 = Math.floor((cx - 28) / TILE), c1 = Math.floor((cx + 28) / TILE);
+          const r0 = Math.floor(cy / TILE), r1 = Math.floor((cy + 24) / TILE);
+          for (let r = r0; r <= r1; r++)
+            for (let c = c0; c <= c1; c++) {
+              const ch = this.world.at(c, r);
+              if (ch === 'b' || ch === 'D' || ch === 'r') this.world.breakTile(c, r);
+            }
+          this.particles.burst(cx, cy, 20, '#ffd873', 3.2, { grav: 0 });
+          G.Audio.sfx('slam');
+          G.game.shake = 0.55;
+          p.vy = -4.2;
+        }
+      }
+
+      // aviso al llegar a un muro de parlantes: nadie se queda trabado
+      if (this.hintIndex >= 2) {
+        const cc = Math.floor((p.x + p.w / 2 + p.dir * 20) / TILE);
+        const fr = Math.floor((p.y + p.h - 2) / TILE);
+        const nearWall = w.at(cc, fr) === 'b' || w.at(cc, fr - 1) === 'b' || w.at(cc, fr - 2) === 'b' || w.at(cc, fr - 3) === 'b';
+        this.nearWallT = nearWall ? (this.nearWallT || 0) + 1 : 0;
+        if (this.nearWallT === 40) this.dialogue(p.ci === 1 ? 'C ROMPE EL MURO' : 'C ROMPE · PACO ROMPE MÁS', 110);
+      }
+
+      // pulso al cambiar de personaje
+      if (p.swapped) {
+        p.swapTimer = 12;
+        const cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+        G.game.shake = Math.max(G.game.shake, 0.3);
+        this.swapFlash = 8;
+        let inst = 'PUÑO';
+        let name = 'CA7RIEL';
+        if (p.ci === 0) { inst = p.hasGuitar ? 'GUITARRA' : 'PUÑO'; name = 'CA7RIEL'; }
+        else if (p.ci === 1) { inst = p.hasBass ? 'BOMBO' : 'PUÑO'; name = 'PACO'; }
+        else { inst = 'BOCINAS'; name = 'BETO'; }
+        this.dialogue(name + ' · ' + inst, 55);
+        const pcol = p.ci === 2 ? (p.swapBeat ? '#ffcf5c' : '#5ff5b0') : (p.swapBeat ? '#ffe9a0' : '#9f7ae0');
+        this.particles.burst(cx, cy, p.swapBeat ? 22 : 10, pcol, p.swapBeat ? 3 : 1.8, { grav: 0 });
+        if (p.swapBeat) {
+          this.addPapota(15);
+          this.enemies.forEach((e) => {
+            if (e.dead) return;
+            if (G.dist(cx, cy, e.x + e.w / 2, e.y + e.h / 2) < 78) {
+              const hpBefore = e.hp;
+              e.hurt(2, this.particles);
+              const dealt = Math.max(0, hpBefore - e.hp);
+              if (dealt > 0) this.addPopup(e.x + e.w / 2, e.y - 4, '-' + dealt, '#ffe08a');
+              if (e.dead) this.addPapota(12);
+              G.game.hitstop = 4; G.game.flash = 1;
+            }
+          });
+          G.Audio.sfx('unlock');
+          this.addPopup(cx, p.y - 10, '¡OUKE!', '#ffe08a');
+        }
+      }
+
+      this.enemies.forEach((e) => {
+        if (e.dead) {
+          if (!e._rewarded) { e._rewarded = true; p.luz += (e.luz || 0); }
+        } else {
+          e.update(w, p, this.particles, this);
+        }
+      });
+
+      if (p.swapTimer > 0) p.swapTimer--;
+
+      // proyectiles
+      for (let i = this.projectiles.length - 1; i >= 0; i--) {
+        const pr = this.projectiles[i];
+        pr.x += pr.vx; pr.y += pr.vy; pr.life--;
+        if (pr.wave && pr.friendly) {
+          pr.waveT = (pr.waveT || 0) + 1;
+          const wob = Math.sin(pr.waveT * 0.45) * 1.6;
+          if (Math.abs(pr.vx) >= Math.abs(pr.vy)) pr.y += wob;
+          else pr.x += wob;
+        }
+        if (pr.grav) pr.vy += pr.grav;
+        if (!pr.wave) {
+          const c = Math.floor(pr.x / TILE), r = Math.floor(pr.y / TILE);
+          if (w.solid(c, r)) {
+            this.particles.burst(pr.x, pr.y, 5, pr.color, 1.4);
+            this.projectiles.splice(i, 1); continue;
+          }
+        }
+        if (pr.friendly) {
+          let hit = false;
+          for (const e of this.enemies) {
+            if (!e.dead && (G.aabb({ x: pr.x - pr.r, y: pr.y - pr.r, w: pr.r * 2, h: pr.r * 2 }, e) || G.dist(pr.x, pr.y, e.x + e.w / 2, e.y + e.h / 2) < 22)) {
+              const hpBefore = e.hp;
+              const onBeat = p.papotaTimer > 0;
+              e.hurt((pr.dmg || 1) * (onBeat ? 2 : 1), this.particles);
+              const dealt = Math.max(0, hpBefore - e.hp);
+              if (dealt > 0) this.addPopup(e.x + e.w / 2, e.y - 4, '-' + dealt, onBeat ? '#ffe08a' : '#45f0e0');
+              this.addPapota(onBeat ? 18 : 8);
+              if (e.dead) {
+                this.addPapota(12);
+                G.game.hitstop = Math.max(G.game.hitstop, 4);
+                G.game.shake = Math.max(G.game.shake, 0.25);
+              } else {
+                G.game.hitstop = 2;
+              }
+              hit = true; G.game.flash = 1;
+              break;
+            }
+          }
+          if (hit) { G.game.shake = Math.max(G.game.shake, 0.2); this.particles.burst(pr.x, pr.y, 6, pr.color, 1.6); }
+          if (hit) { this.projectiles.splice(i, 1); continue; }
+          // no atravesar bloques/plataformas destruibles ('b', 'D', 'K') ni paredes sólidas ('#')
+          const tc = Math.floor(pr.x / TILE), tr = Math.floor(pr.y / TILE);
+          const tch = this.world.at(tc, tr);
+          if (tch === 'b' || tch === 'D' || tch === 'K') {
+            this.breakTiles({ x: pr.x - pr.r, y: pr.y - pr.r, w: pr.r * 2, h: pr.r * 2 });
+            this.particles.burst(pr.x, pr.y, 6, pr.color, 1.6);
+            this.projectiles.splice(i, 1); continue;
+          }
+          if (tch === '#') {
+            this.particles.burst(pr.x, pr.y, 5, pr.color, 1.4);
+            this.projectiles.splice(i, 1); continue;
+          }
+          // bajo: espejo de sonido refleja el proyectil
+          if (pr.friendly && pr.pierce) {
+            const mc = Math.floor(pr.x / TILE), mr = Math.floor(pr.y / TILE);
+            if (this.world.at(mc, mr) === 'M' && !(pr.reflectCd > 0)) {
+              if (Math.abs(pr.vx) >= Math.abs(pr.vy)) {
+                const s = pr.vx >= 0 ? 1 : -1;
+                pr.vy = -s * 7.0; pr.vx = 0;
+              } else {
+                const s = pr.vy >= 0 ? 1 : -1;
+                pr.vx = s * 7.0; pr.vy = 0;
+              }
+              pr.reflectCd = 8;
+              pr.x += pr.vx; pr.y += pr.vy;
+              this.particles.burst(pr.x, pr.y, 8, '#b8a0ff', 2);
+              G.Audio.sfx('orb');
+              continue;
+            }
+            if (pr.reflectCd > 0) pr.reflectCd--;
+          }
+          // bajo: activar receptores de resonancia (r) y abrir puertas (D)
+          if (pr.friendly && pr.pierce) {
+            const pc = Math.floor(pr.x / TILE), prr = Math.floor(pr.y / TILE);
+            if (this.world.at(pc, prr) === 'r') {
+              this.world.receptorActive[pc + ',' + prr] = true;
+              this.player.luz += 2;
+              this.world.breakTile(pc, prr);
+              for (let r = 0; r < this.world.rows.length; r++)
+                for (let c = 0; c < this.world.rows[r].length; c++)
+                  if (this.world.at(c, r) === 'D') this.world.breakTile(c, r);
+              this.particles.burst(pr.x, pr.y, 12, '#45f0e0', 2, { grav: 0 });
+              G.Audio.sfx('unlock');
+            }
+          }
+        } else {
+          if (G.aabb({ x: pr.x - pr.r, y: pr.y - pr.r, w: pr.r * 2, h: pr.r * 2 }, { x: p.x, y: p.y, w: p.w, h: p.h })) {
+            if (p.swapTimer > 0) {
+              // contra-pulso: desviar el proyectil
+              pr.vx *= -1.5; pr.vy *= -1.5; pr.friendly = true; pr.pierce = true;
+              p.swapTimer = 0;
+              this.particles.burst(pr.x, pr.y, 8, '#ffe9a0', 2);
+              G.Audio.sfx('slam');
+              continue;
+            }
+            p.hurt(pr.dmg || 1, pr.x);
+            this.projectiles.splice(i, 1); continue;
+          }
+        }
+        if (pr.life <= 0 || pr.x < -40 || pr.x > w.w + 40) this.projectiles.splice(i, 1);
+      }
+
+      // recogibles
+      this.pickups.forEach((k) => {
+        if (k.taken) return;
+        k.t += 1;
+        if (k.type === 'mota') {
+          const dx = (p.x + p.w / 2) - (k.x + 6), dy = (p.y + p.h / 2) - (k.y + 6);
+          const d = Math.hypot(dx, dy);
+          if (d < 44 && d > 1) { k.x += dx / d * 1.6; k.y += dy / d * 1.6; }
+          if (d < 14) {
+            k.taken = true; p.luz += 1;
+            G.Audio.sfx('coin');
+            this.particles.burst(k.x + 6, k.y + 6, 6, '#ffe9a0', 1.4, { grav: 0 });
+          }
+        } else if (G.aabb(k, { x: p.x, y: p.y, w: p.w, h: p.h })) {
+          if (k.type === 'heart') {
+            k.taken = true; p.heal(1);
+            this.particles.burst(k.x + 7, k.y + 6, 10, '#ff8a9a', 1.8);
+            this.dialogue('+1 CORAZÓN', 70);
+          } else if (k.type === 'farol' && !k.lit) {
+            k.lit = true; k.taken = false;
+            this.spawnPoint = { x: k.x - 3, y: k.y + 18 - p.h + 8 };
+            p.heal(1);
+            G.Audio.sfx('checkpoint');
+            this.particles.burst(k.x + 10, k.y + 10, 20, '#ffe08a', 2.4, { grav: -0.02 });
+            this.dialogue('CONSOLA ENCENDIDA', 100);
+          } else if (k.type === 'vinilo') {
+            k.taken = true;
+            this.gotVinilo = true;
+            p.luz += 10;
+            p.heal(1);
+            G.Save.data.vinilos = G.Save.data.vinilos || {};
+            G.Save.data.vinilos[this.levelIndex] = true;
+            G.Save.write();
+            G.Audio.sfx('unlock');
+            this.particles.burst(k.x + 7, k.y + 7, 24, '#ffd34e', 2.8, { grav: -0.02 });
+            this.addPopup(k.x + 7, k.y - 6, '+10 AURA', '#ffd34e');
+            this.dialogue('¡VINILO DORADO ENCONTRADO!', 110);
+          } else if (k.type === 'portal') {
+            const locked = this.def.boss && this.boss && !this.boss.dead;
+            if (!locked) {
+              this.state = 'clear'; this.stateT = 0;
+              if (this.deaths === 0) p.luz += 5;
+              G.Audio.sfx('portal');
+              G.game.shake = 0.4;
+              this.particles.burst(k.x + 20, k.y + 26, 40, '#fff3c0', 3, { grav: -0.02 });
+            }
+          }
+        }
+      });
+
+      // jefe: portal al morir
+      if (this.def.boss && this.boss && this.boss.dead && !this.portal) {
+        this.portal = true;
+        const bx = G.clamp(this.boss.x + this.boss.w / 2, 40, w.w - 40);
+        const by = Math.max(this.boss.y + this.boss.h - 52, 13 * TILE - 52);
+        this.pickups.push({ type: 'portal', x: bx - 20, y: by, w: 40, h: 52, t: 0, taken: false });
+        this.dialogue('EL CAMINO SE ABRE', 140);
+        setTimeout(() => { if (this.state === 'play') G.Audio.playMusic('victory'); }, 900);
+        G.Audio.sfx('win');
+      }
+
+      // caída al vacío: cuesta un corazón y reubica en el último suelo seguro
+      if (p.onGround && !p.dead) {
+        const sc = Math.floor((p.x + p.w / 2) / TILE);
+        const sr = Math.floor((p.y + p.h + 2) / TILE);
+        const underfoot = w.at(sc, sr);
+        const safeTile = underfoot === '#' || underfoot === '-' || underfoot === 'b' || underfoot === '>' || underfoot === '<';
+        if (safeTile && !w.overlapsSpike(p.x, p.y, p.w, p.h)) {
+          this.lastSafe = { x: p.x, y: p.y };
+        }
+      }
+      if (p.y > w.h + 60 && !p.dead) {
+        this.particles.burst(p.x + p.w / 2, p.y + p.h, 10, '#8fd0ff', 1.8);
+        const hpBefore = p.hp;
+        p.iframes = 0;
+        p.hurt(1, p.x, true);
+        if (p.hp < hpBefore) this.addPopup(p.x + p.w / 2, w.h - 16, '-1 CORAZÓN', '#ff8a8a');
+        if (!p.dead && p.hp > 0) {
+          const safe = this.findSafePos();
+          p.x = safe.x; p.y = safe.y;
+          p.vx = 0; p.vy = 0;
+          p.iframes = 72;
+          this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 12, '#8fd0ff', 2.0, { grav: 0 });
+        }
+      }
+
+      // limpiar muertos
+      const before = this.enemies.length;
+      this.enemies = this.enemies.filter((e) => !(e.dead && e.kind !== 'boss'));
+      this.kills = (this.kills || 0) + (before - this.enemies.length);
+      // romper combo si el ataque no conectó
+      if (p.attackTimer === 0 && !p.comboHit && p.comboCount > 0) { p.comboCount = 0; p.comboTimer = 0; }
+      this.enemies.forEach((e) => { if (e.dead && e.kind === 'boss') e.deadT = (e.deadT || 0) + 1; });
+      this.particles.update();
+      for (let i = this.popups.length - 1; i >= 0; i--) {
+        const pop = this.popups[i];
+        pop.y += pop.vy; pop.vy *= 0.94; pop.life--;
+        if (pop.life <= 0) this.popups.splice(i, 1);
+      }
+      if (this.online && this.isHost) this.coopHostTick();
+      this.updateCamera(0.1);
+
+      if (p.dead && p.deadT > 80 && this.state === 'play') {
+        if (!this.online) { this.state = 'dead'; this.deadSel = 0; }
+        else if (p.deadT > 380) {
+          // los dos caídos a la vez: ahí sí se pierde la zona
+          const partnerUp = this.partner && !this.remoteDead;
+          if (partnerUp) this.coopReviveSelf();
+          else { this.state = 'dead'; this.deadSel = 0; }
+        }
+      }
+    },
+
+    /* ================= ONLINE (2 JUGADORES) ================= */
+    netInit(data) {
+      const Net = G.Net;
+      this.online = !!(data && data.online) && !!Net && Net.connected;
+      this.netLostT = 0;
+      this.netLostMsg = '';
+      this.netAcc = 0;
+      this.remote = null;
+      this.remoteDead = false;
+      this.remoteHp = this.player.maxHp;
+      this.sentLevel = false;
+      if (!this.online) return;
+      this.isHost = Net.role === 'host';
+      const p = this.player;
+      // por defecto: host = Ca7riel, guest = Paco
+      if (!this.isHost) { p.ci = 1; p.cfg = G.CHARS[1]; }
+      this.partner = new G.Player(p.x, p.y);
+      this.partner.ci = this.isHost ? 1 : 0;
+      this.partner.cfg = G.CHARS[this.partner.ci];
+      this.partner.maxHp = p.maxHp;
+      this.partner.hasGuitar = p.hasGuitar;
+      this.partner.hasBass = p.hasBass;
+      // el host avisa cada tile que se rompe
+      if (this.isHost) {
+        this.tileDirty = {};
+        const w = this.world;
+        const setT = w.setTile.bind(w);
+        w.setTile = (c, r, ch) => { setT(c, r, ch); this.tileDirty[c + ',' + r] = ch; };
+      }
+      Net.onData = (m) => this.netData(m);
+      Net.onStatus = (state, err) => { if (state === 'error') this.netOffline(err); };
+      Net.onReady = null;
+      this.dialogue(this.isHost ? 'SALA ONLINE: SOS CA7RIEL' : 'SALA ONLINE: SOS PACO', 140);
+    },
+
+    netOffline(msg) {
+      if (this.netLostT > 0) return;
+      this.netLostMsg = (msg || 'SE CORTÓ LA CONEXIÓN').toUpperCase();
+      this.netLostT = 260;
+    },
+
+    partnerAlive() { return !!(this.partner && !this.remoteDead); },
+
+    coopReviveSelf() {
+      const p = this.player, rp = this.partner;
+      p.dead = false; p.deadT = 0; p.hp = 1; p.iframes = 120;
+      p.vx = 0; p.vy = 0;
+      if (rp) { p.x = rp.x; p.y = rp.y - 4; }
+      this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 18, '#9be6a0', 2.2, { grav: -0.02 });
+      G.Audio.sfx('unlock');
+      this.dialogue('¡VOLVISTE CON 1 CORAZÓN!', 110);
+    },
+
+    netData(m) {
+      if (!this.online || !m) return;
+      if (m.t === 'p') { if (this.isHost) this.remote = m; return; }
+      if (m.t === 'atk') { if (this.isHost) this.partnerAttack(m); return; }
+      if (m.t === 'level') {
+        if (!this.isHost) G.game.go('play', { level: G.clamp(m.level || 0, 0, G.Levels.count - 1), online: true });
+        return;
+      }
+      if (m.t === 'bye') { this.netOffline('EL OTRO JUGADOR SALIÓ DE LA SALA'); return; }
+      if (m.t === 'hp') {
+        const p = this.player;
+        if (typeof m.hp === 'number' && m.hp !== p.hp) {
+          if (m.hp < p.hp) { p.hurtTimer = 18; p.iframes = Math.max(p.iframes, 50); G.game.shake = 0.4; }
+          p.hp = m.hp;
+        }
+        return;
+      }
+      if (m.t === 'revive') {
+        const p = this.player;
+        p.dead = false; p.deadT = 0; p.hp = Math.max(1, m.hp || 1);
+        p.x = m.x; p.y = m.y; p.vx = 0; p.vy = 0; p.iframes = 110;
+        this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 18, '#9be6a0', 2.2, { grav: -0.02 });
+        this.dialogue('¡VOLVISTE CON 1 CORAZÓN!', 100);
+        return;
+      }
+      if (m.t !== 's' || this.isHost) return;
+
+      const rp = this.partner;
+      if (m.h && rp) {
+        if (rp.x === undefined || Math.abs(rp.x - m.h.x) > 80) { rp.x = m.h.x; rp.y = m.h.y; }
+        rp.x = G.lerp(rp.x, m.h.x, 0.5);
+        rp.y = G.lerp(rp.y, m.h.y, 0.5);
+        rp.dir = m.h.dir || 1;
+        if (m.h.ci !== rp.ci) { rp.ci = m.h.ci; rp.cfg = G.CHARS[rp.ci] || rp.cfg; }
+        rp.vx = m.h.vx || 0; rp.vy = m.h.vy || 0;
+        rp.onGround = !!m.h.onGround;
+        rp.attackTimer = m.h.attackTimer || 0;
+        rp.atkDir = m.h.atkDir || 'side';
+        rp.atkWeapon = m.h.weapon || 0;
+        rp.papotaTimer = m.h.papotaTimer || 0;
+        rp.iframes = m.h.iframes || 0;
+        if (typeof m.h.hp === 'number') this.partnerHp = m.h.hp;
+        rp.dead = !!m.h.dead;
+        rp.animT = (rp.animT || 0) + 1;
+      }
+      if (m.en) {
+        for (let i = 0; i < this.enemies.length && i < m.en.length; i++) {
+          const e = this.enemies[i], a = m.en[i];
+          e.x = a[0]; e.y = a[1]; e.hp = a[2]; e.dead = !!a[3];
+          e.t = (e.t || 0) + 1;
+        }
+        this.enemies = this.enemies.filter((e) => !(e.dead && e.kind !== 'boss'));
+      }
+      if (m.pick) {
+        this.pickups.forEach((k, i) => { if (m.pick[i] === '1') k.taken = true; });
+      }
+      if (m.tiles) {
+        for (const key in m.tiles) {
+          const p2 = key.split(',');
+          this.world.setTile(Number(p2[0]), Number(p2[1]), m.tiles[key]);
+        }
+      }
+      if (m.g) {
+        const p = this.player;
+        const wasDead = p.dead;
+        if (typeof m.g.hp === 'number') {
+          if (m.g.hp < p.hp) { p.hurtTimer = 18; p.iframes = Math.max(p.iframes, 40); G.game.shake = 0.4; }
+          p.hp = m.g.hp;
+        }
+        if (typeof m.g.papota === 'number' && p.papotaTimer <= 0) p.papota = m.g.papota;
+        p.dead = !!m.g.dead;
+        if (!p.dead && wasDead) {
+          p.deadT = 0;
+          p.hp = Math.max(1, m.g.hp || 1);
+          p.x = m.g.x; p.y = m.g.y;
+          p.vx = 0; p.vy = 0;
+          p.iframes = 90;
+          this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, 18, '#9be6a0', 2.2, { grav: -0.02 });
+        }
+      }
+    },
+
+    /* el host valida el golpe del guest contra enemigos y bloques */
+    partnerAttack(m) {
+      const rp = this.partner;
+      if (!rp) return;
+      rp.x = m.x; rp.y = m.y; rp.dir = m.dir || 1;
+      rp.atkDir = m.atkDir || 'side';
+      rp.atkWeapon = m.weapon || 0;
+      rp.ci = (m.ci === 0 || m.ci === 1 || m.ci === 2) ? m.ci : rp.ci;
+      rp.cfg = G.CHARS[rp.ci] || rp.cfg;
+      const box = rp.attackBox();
+      const dmg = ((rp.cfg && rp.cfg.dmg) || 1) * (m.onBeat ? 2 : 1);
+      this.enemies.forEach((e) => {
+        if (e.dead) return;
+        if (G.aabb(box, { x: e.x, y: e.y, w: e.w, h: e.h })) {
+          e.hurt(dmg, this.particles);
+          this.remotePapota = Math.min(100, (this.remotePapota || 0) + 10);
+          G.game.hitstop = 3;
+          this.addPopup(e.x + e.w / 2, e.y - 6, '-' + dmg, '#ffe08a');
+        }
+      });
+      this.breakTiles(box);
+      this.particles.burst(box.x + box.w / 2, box.y + box.h / 2, 5, '#8fd0ff', 1.6, { grav: 0 });
+    },
+
+    coopHostTick() {
+      const p = this.player, rp = this.partner;
+      if (!rp) return;
+      if (this.netLostT > 0) {
+        this.netLostT--;
+        if (this.netLostT === 0) { if (G.Net) G.Net.leave(true); G.game.go('title'); return; }
+      }
+      const r = this.remote;
+      if (r) {
+        rp.x = G.lerp(rp.x, r.x, 0.5);
+        rp.y = G.lerp(rp.y, r.y, 0.5);
+        rp.dir = r.dir || 1;
+        if ((r.ci === 0 || r.ci === 1 || r.ci === 2) && r.ci !== rp.ci) { rp.ci = r.ci; rp.cfg = G.CHARS[rp.ci] || rp.cfg; }
+        rp.vx = r.vx || 0; rp.vy = r.vy || 0;
+        rp.onGround = !!r.onGround;
+        rp.attackTimer = r.attackTimer || 0;
+        rp.atkDir = r.atkDir || 'side';
+        rp.atkWeapon = r.weapon || 0;
+        rp.papotaTimer = r.papotaTimer || 0;
+        rp.iframes = r.iframes || 0;
+        rp.animT = (rp.animT || 0) + 1;
+        if (typeof r.hp === 'number') this.remoteHp = r.hp;
+        rp.dead = !!r.dead || this.remoteHp <= 0;
+        if (rp.dead && !this.remoteDead) { this.remoteDead = true; rp.deadT = 0; this.remoteFallT = 0; this.dialogue('¡TU COMPAÑERO CAYÓ!', 90); }
+      }
+      if (!rp.dead) { this.remoteDead = false; rp.deadT = 0; }
+      else {
+        rp.deadT = (rp.deadT || 0) + 1;
+        this.remoteFallT = (this.remoteFallT || 0) + 1;
+        // 5 segundos caído y vuelve junto al compañero vivo
+        if (this.remoteFallT > 300) {
+          if (!p.dead) {
+            this.remoteHp = 1; this.remoteDead = false; rp.dead = false; rp.deadT = 0;
+            this.remoteFallT = 0;
+            // revive al lado del host
+            G.Net.send({ t: 'revive', hp: 1, x: Math.round(p.x), y: Math.round(p.y - 4) });
+            this.dialogue('¡TU COMPAÑERO VOLVIÓ!', 90);
+          } else { this.state = 'dead'; this.deadSel = 0; }
+        }
+      }
+      // recogibles y portal para el compañero
+      const box = { x: rp.x, y: rp.y, w: rp.w, h: rp.h };
+      this.pickups.forEach((k) => {
+        if (k.taken) return;
+        if (!G.aabb(k, box)) return;
+        if (k.type === 'mota') {
+          k.taken = true;
+          this.particles.burst(k.x + 6, k.y + 6, 6, '#ffe9a0', 1.4, { grav: 0 });
+        } else if (k.type === 'heart') {
+          k.taken = true;
+          if (this.remoteHp < 4) { this.remoteHp++; this.remote = null; }
+          this.particles.burst(k.x + 7, k.y + 6, 10, '#ff8a9a', 1.8);
+        } else if (k.type === 'farol' && !k.lit) {
+          k.lit = true;
+          this.spawnPoint = { x: k.x - 3, y: k.y + 18 - p.h + 8 };
+          this.particles.burst(k.x + 10, k.y + 10, 20, '#ffe08a', 2.4, { grav: -0.02 });
+          this.dialogue('CONSOLA ENCENDIDA', 90);
+        } else if (k.type === 'portal') {
+          const locked = this.def.boss && this.boss && !this.boss.dead;
+          if (!locked && this.state === 'play') {
+            this.state = 'clear'; this.stateT = 0;
+            G.Audio.sfx('portal');
+            G.game.shake = 0.4;
+          }
+        }
+      });
+      // enemigos dañan al compañero
+      if (!rp.dead && this.remoteHp > 0 && rp.iframes <= 0) {
+        for (const e of this.enemies) {
+          if (e.dead) continue;
+          if (G.aabb({ x: e.x, y: e.y, w: e.w, h: e.h }, box)) {
+            this.remoteHp = Math.max(0, this.remoteHp - 1);
+            G.Net.send({ t: 'hp', hp: this.remoteHp });
+            rp.iframes = 70;
+            G.game.shake = 0.35;
+            this.particles.burst(rp.x + rp.w / 2, rp.y + rp.h / 2, 8, '#ff8a9a', 2);
+            break;
+          }
+        }
+      }
+      // el cambio de zona lo decide el host
+      if (this.state === 'clear' && !this.sentLevel) {
+        this.sentLevel = true;
+        G.Net.send({ t: 'level', level: Math.min(this.levelIndex + 1, G.Levels.count - 1) });
+      }
+      // snapshot ~20 Hz al guest
+      this.netAcc++;
+      if (this.netAcc >= 3) {
+        this.netAcc = 0;
+        const en = this.enemies.map((e) => [Math.round(e.x * 10) / 10, Math.round(e.y * 10) / 10, Math.round(e.hp), e.dead ? 1 : 0]);
+        const pick = this.pickups.map((k) => (k.taken ? '1' : '0')).join('');
+        const tiles = this.tileDirty || {};
+        this.tileDirty = {};
+        G.Net.send({
+          t: 's',
+          h: { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, dir: p.dir, ci: p.ci, vx: p.vx, vy: p.vy, onGround: p.onGround, attackTimer: p.attackTimer, atkDir: p.atkDir, weapon: p.atkWeapon, papotaTimer: p.papotaTimer, hp: p.hp, dead: p.dead, iframes: p.iframes },
+          g: { hp: this.remoteHp, dead: this.remoteDead, x: rp.x, y: rp.y, papota: this.remotePapota || 0 },
+          en: en, pick: pick, tiles: tiles
+        });
+      }
+    },
+
+    updateGuest() {
+      const In = G.Input, p = this.player, w = this.world;
+      if (this.netLostT > 0) {
+        this.netLostT--;
+        if (this.netLostT === 0) { if (G.Net) G.Net.leave(true); G.game.go('title'); return; }
+      }
+      if (In.pressed('pause') || (this.state === 'play' && In.pressed('back'))) {
+        if (this.state === 'play') { this.state = 'pause'; this.pauseSel = 0; G.Audio.duck(999, 0.35); }
+        else if (this.state === 'pause') { this.state = 'play'; G.Audio.applyVolumes(); }
+        G.Audio.sfx('select');
+      }
+      if (this.state === 'pause') { this.updatePause(); return; }
+      if (this.dialogueT > 0) this.dialogueT--;
+      if (this.bannerT > 0) this.bannerT--;
+      // instrumentos: el guest también alterna guitarra, bajo y puño
+      const sw = (target) => {
+        if (target === 1 && !p.hasGuitar) return;
+        if (target === 2 && !p.hasBass) return;
+        p.weapon = target;
+        G.freqMode = target;
+        p.forceAttack = true;
+        G.Audio.sfx('weapon');
+      };
+      if (In.pressed('weapon1')) {
+        if (p.hasGuitar && p.hasBass) sw(p.weapon === 1 ? 2 : 1);
+        else if (p.hasGuitar) sw(1);
+        else if (p.hasBass) sw(2);
+      }
+      if (In.pressed('weapon') && p.weapon !== 0) sw(0);
+      p.update(w, this.particles);
+      // Modo Papota del guest: el host manda cuánta barra tiene
+      if ((In.pressed('super') || p.superRequested) && p.papota >= 100 && p.papotaTimer <= 0 && !p.dead) {
+        p.papota = 0;
+        p.papotaTimer = 840;
+        p.papotaHits = 0;
+        p.iframes = Math.max(p.iframes, 24);
+        G.game.shake = 0.6;
+        G.game.flash = 2;
+        G.Audio.sfx('boss');
+      }
+      // avisa el golpe: el host decide el daño y las roturas
+      if (p.attackTimer > 0 && p.attackTimer === p.cfg.atkFrames) {
+        G.Net.send({ t: 'atk', x: p.x, y: p.y, dir: p.dir, atkDir: p.atkDir, weapon: p.atkWeapon, ci: p.ci, onBeat: G.Audio.onBeat(0.2) });
+      }
+      this.particles.update();
+      for (let i = this.popups.length - 1; i >= 0; i--) {
+        const pop = this.popups[i];
+        pop.y += pop.vy; pop.vy *= 0.94; pop.life--;
+        if (pop.life <= 0) this.popups.splice(i, 1);
+      }
+      this.netAcc++;
+      if (this.netAcc >= 3) {
+        this.netAcc = 0;
+        G.Net.send({
+          t: 'p',
+          x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10,
+          dir: p.dir, ci: p.ci, vx: Math.round(p.vx * 100) / 100, vy: Math.round(p.vy * 100) / 100,
+          onGround: p.onGround, attackTimer: p.attackTimer, atkDir: p.atkDir, weapon: p.atkWeapon,
+          papotaTimer: p.papotaTimer, hp: p.hp, dead: p.dead, iframes: p.iframes
+        });
+      }
+      this.updateCamera(0.12);
+    },
+
+    drawPartner(ctx) {
+      const rp = this.partner;
+      if (!rp) return;
+      if (rp.dead && (rp.deadT || 0) > 200) return;
+      const real = this.player;
+      this.player = rp;
+      this.drawPlayer(ctx);
+      this.player = real;
+      // marca del compañero
+      ctx.globalAlpha = 0.75;
+      G.textShadow(ctx, this.isHost ? 'PACO' : 'CA7RIEL', Math.round(rp.x + rp.w / 2), Math.round(rp.y - 10), 6, this.isHost ? '#ffd873' : '#8fd0ff', 'center');
+      ctx.globalAlpha = 1;
+    },
+
+    drawNetHUD(ctx) {
+      const rp = this.partner;
+      // corazones del compañero: van abajo de la fila de nombres, lejos del pulso
+      const n = Math.max(0, Math.round(this.isHost ? this.remoteHp : (this.partnerHp === undefined ? 3 : this.partnerHp)));
+      const dead = !!(this.isHost ? this.remoteDead : (rp && rp.dead));
+      G.text(ctx, 'COMPAÑERO', 12, 62, 6, '#ffd873');
+      for (let i = 0; i < 4; i++) {
+        ctx.fillStyle = i < n ? '#ff5c7a' : 'rgba(255,255,255,0.16)';
+        ctx.fillRect(74 + i * 8, 62, 6, 5);
+      }
+      if (dead) G.text(ctx, 'CAÍDO', 108, 62, 6, '#ff9a9a');
+      // aviso de conexión perdida
+      if (this.netLostT > 0) {
+        ctx.fillStyle = 'rgba(5,3,12,0.82)';
+        ctx.fillRect(0, 0, G.W, G.H);
+        G.textShadow(ctx, 'SE CORTÓ LA CONEXIÓN', G.W / 2, 118, 14, '#ff8a8a', 'center');
+        G.text(ctx, (this.netLostMsg || '').slice(0, 52), G.W / 2, 140, 7, '#e8e0ff', 'center');
+        G.text(ctx, 'VOLVIENDO AL TÍTULO...', G.W / 2, 160, 7, '#9b8ec4', 'center');
+      }
+    },
+
+    breakTiles(box) {
+      const c0 = Math.floor(box.x / TILE), c1 = Math.floor((box.x + box.w) / TILE);
+      const r0 = Math.floor(box.y / TILE), r1 = Math.floor((box.y + box.h) / TILE);
+      const cols = new Set();
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          const ch = this.world.at(c, r);
+          if (ch === 'b' || ch === 'D') cols.add(c);
+          if (ch === 's') {
+            const key = c + ',' + r;
+            const idx = this.soundSeqOrder.indexOf(key);
+            if (idx === this.soundSeq) {
+              this.soundSeq++;
+              const colors = ['#ff5c7a', '#ffd34e', '#6ef7ff'];
+              this.particles.burst(c * TILE + 8, r * TILE + 8, 10, colors[idx], 2);
+              G.Audio.sfx('coin');
+              if (this.soundSeq >= this.soundSeqOrder.length) {
+                // abrir puertas
+                for (let rr = 0; rr < this.world.rows.length; rr++)
+                  for (let cc = 0; cc < this.world.rows[rr].length; cc++)
+                    if (this.world.at(cc, rr) === 'D') this.world.breakTile(cc, rr);
+                this.soundSeq = 0;
+                this.dialogue('¡SECUENCIA COMPLETA!', 60);
+              }
+            } else {
+              this.soundSeq = 0;
+              this.dialogue('ORDEN INCORRECTO', 40);
+            }
+          }
+          if (ch === 'r' && !this.world.receptorActive[c + ',' + r]) {
+            this.world.receptorActive[c + ',' + r] = true;
+            this.player.luz += 2;
+            this.particles.burst(c * TILE + 8, r * TILE + 8, 12, '#9be6a0', 2.5);
+            G.Audio.sfx('unlock');
+            // alternar frecuencia al activar receptor
+            G.freqMode = (this.player.weapon === 1) ? 2 : 1;
+          }
+        }
+      }
+      // bloques armónicos: ruptura en cadena al golpear uno
+      const hStarts = [];
+      for (let rr = r0; rr <= r1; rr++)
+        for (let cc = c0; cc <= c1; cc++)
+          if (this.world.at(cc, rr) === 'K') hStarts.push({ c: cc, r: rr });
+      hStarts.forEach((hs) => {
+        const stack = [[hs.c, hs.r]];
+        const seen = new Set();
+        while (stack.length) {
+          const [cc, rr] = stack.pop();
+          const key = cc + ',' + rr;
+          if (seen.has(key)) continue;
+          if (this.world.at(cc, rr) !== 'K') continue;
+          seen.add(key);
+          this.world.breakTile(cc, rr);
+          this.player.luz += 1;
+          this.particles.burst(cc * TILE + 8, rr * TILE + 8, 8, '#b8a0ff', 2);
+          for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) stack.push([cc + dc, rr + dr]);
+        }
+      });
+      if (hStarts.length) G.Audio.sfx('unlock');
+
+      if (!cols.size) return;
+      // cada golpe derriba la columna entera de parlantes, sin dejar techos raros
+      cols.forEach((c) => {
+        let top = r0, bottom = r1;
+        while (this.world.at(c, top - 1) === 'b') top--;
+        while (this.world.at(c, bottom + 1) === 'b') bottom++;
+        for (let r = top; r <= bottom; r++) {
+          const ch = this.world.at(c, r);
+          if (ch !== 'b' && ch !== 'D') continue;
+          this.world.breakTile(c, r);
+          this.player.luz += 1;
+          this.particles.burst(c * TILE + 8, r * TILE + 8, 10, '#ffd873', 2.2);
+        }
+      });
+      G.Audio.sfx('slam');
+      G.game.shake = 0.45;
+    },
+
+    updateCamera(t) {
+      const p = this.player, w = this.world;
+      const tx = p.x + p.w / 2 - G.W / 2 + p.dir * 26;
+      const ty = p.y + p.h / 2 - G.H * 0.56;
+      this.cam.x = G.lerp(this.cam.x, tx, t);
+      this.cam.y = G.lerp(this.cam.y, ty, t * 0.8);
+      this.cam.x = G.clamp(this.cam.x, 0, Math.max(0, w.w - G.W));
+      this.cam.y = G.clamp(this.cam.y, 0, Math.max(0, w.h - G.H));
+    },
+
+    finishLevel() {
+      const luz = this.player.luz;
+      const secs = Math.floor(this.time / 60);
+      const rank = this.calcRank();
+      const order = { S: 3, A: 2, B: 1 };
+      G.Save.data.records = G.Save.data.records || {};
+      const prev = G.Save.data.records[this.levelIndex] || {};
+      const bestRank = (prev.rank && order[prev.rank] > order[rank]) ? prev.rank : rank;
+      const bestTime = prev.bestTime ? Math.min(prev.bestTime, secs) : secs;
+      const hasVin = !!(prev.vinilo || this.gotVinilo || (G.Save.data.vinilos && G.Save.data.vinilos[this.levelIndex]));
+      G.Save.data.records[this.levelIndex] = { rank: bestRank, bestTime: bestTime, vinilo: hasVin };
+      G.Save.data.totalLuz = (G.Save.data.totalLuz || 0) + luz;
+      G.Save.data.best = Math.max(G.Save.data.best || 0, luz);
+      G.Save.data.level = Math.max(G.Save.data.level || 0, this.levelIndex + 1);
+      if (this.levelIndex >= G.Levels.count - 1) { G.Save.data.finished = true; G.Save.write(); G.game.go('ending', { luz: luz }); return; }
+      G.Save.write();
+      G.game.go('story', { mode: 'after', level: this.levelIndex, luz: luz });
+    },
+
+    pauseItems() {
+      return [
+        { label: 'CONTINUAR', type: 'action' },
+        { label: 'MÚSICA', type: 'slider', key: 'music' },
+        { label: 'SONIDOS', type: 'slider', key: 'sfx' },
+        { label: 'SILENCIO', type: 'toggle' },
+        { label: 'REINICIAR ZONA', type: 'action' },
+        { label: 'SALIR AL TÍTULO', type: 'action' }
+      ];
+    },
+    updatePause() {
+      const In = G.Input, items = this.pauseItems();
+      if (In.pressed('up')) { this.pauseSel = (this.pauseSel + items.length - 1) % items.length; G.Audio.sfx('select'); }
+      if (In.pressed('down')) { this.pauseSel = (this.pauseSel + 1) % items.length; G.Audio.sfx('select'); }
+      const it = items[this.pauseSel];
+      const st = G.Save.data.settings;
+      if (it.type === 'slider') {
+        let v = st[it.key];
+        if (In.held('left')) v = Math.max(0, v - 0.02);
+        if (In.held('right')) v = Math.min(1, v + 0.02);
+        if (v !== st[it.key]) { st[it.key] = v; G.Audio.applyVolumes(); G.Save.write(); }
+      }
+      if (it.type === 'action' && In.pressed('confirm')) {
+        G.Audio.sfx('confirm');
+        if (it.label === 'CONTINUAR') { this.state = 'play'; return; }
+        if (it.label === 'REINICIAR ZONA') { G.game.go('play', { level: this.levelIndex }); return; }
+        if (it.label === 'SALIR AL TÍTULO') {
+          if (this.online && G.Net) G.Net.leave(true);
+          G.Audio.playMusic('title'); G.game.go('title'); return;
+        }
+      }
+      if (it.type === 'toggle' && In.pressed('confirm')) {
+        st.muted = !st.muted; G.Audio.applyVolumes(); G.Save.write(); G.Audio.sfx('confirm');
+      }
+    },
+    updateDead() {
+      const In = G.Input;
+      if (In.pressed('up')) { this.deadSel = (this.deadSel + 1) % 2; G.Audio.sfx('select'); }
+      if (In.pressed('down')) { this.deadSel = (this.deadSel + 1) % 2; G.Audio.sfx('select'); }
+      if (In.pressed('confirm')) {
+        G.Audio.sfx('confirm');
+        if (this.deadSel === 0) { G.game.go('play', { level: this.levelIndex }); return; }
+        else { G.Audio.playMusic('title'); G.game.go('title'); }
+      }
+    },
+
+    draw(ctx) {
+      const cam = this.shakeCam();
+      const w = this.world;
+      w.drawBackground(ctx, cam);
+      ctx.save();
+      ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
+      w.drawTiles(ctx, cam);
+      this.drawPickups(ctx, cam);
+      this.enemies.forEach((e) => this.drawEnemy(ctx, e));
+      if (!(this.player.dead && this.player.deadT > 200)) this.drawPlayer(ctx);
+      if (this.online) this.drawPartner(ctx);
+      // indicador de dirección de ataque (↑/↓)
+      const p = this.player;
+      if (!p.dead && (G.Input.held('up') || G.Input.held('down'))) {
+        const up = G.Input.held('up');
+        const ax = Math.round(p.x + p.w / 2);
+        const base = up ? Math.round(p.y - 4) : Math.round(p.y + p.h + 4);
+        ctx.fillStyle = '#ffe08a';
+        ctx.fillRect(ax - 1, up ? base - 6 : base, 2, 6);
+        ctx.fillRect(ax - 3, up ? base - 2 : base + 4, 2, 2);
+        ctx.fillRect(ax + 1, up ? base - 2 : base + 4, 2, 2);
+      }
+      this.drawProjectiles(ctx);
+      this.particles.draw(ctx, cam);
+      for (let i = 0; i < this.popups.length; i++) {
+        const pop = this.popups[i];
+        ctx.globalAlpha = Math.min(1, pop.life / 12);
+        G.textShadow(ctx, pop.text, Math.round(pop.x), Math.round(pop.y), 7, pop.color, 'center');
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+      this.drawLighting(ctx, cam);
+
+      // zona III: oscuridad con luz alrededor del personaje
+      if (this.def.dark && this.player && !this.player.dead) {
+        const lx = this.player.x + this.player.w / 2 - cam.x;
+        const ly = this.player.y + this.player.h / 2 - cam.y;
+        const rg = ctx.createRadialGradient(lx, ly, 18, lx, ly, 168);
+        rg.addColorStop(0, 'rgba(3,2,10,0)');
+        rg.addColorStop(0.55, 'rgba(3,2,10,0.24)');
+        rg.addColorStop(1, 'rgba(3,2,10,0.62)');
+        ctx.fillStyle = rg;
+        ctx.fillRect(0, 0, G.W, G.H);
+      }
+
+      if (this.swapFlash > 0) {
+        this.swapFlash--;
+        ctx.globalAlpha = this.swapFlash / 14;
+        ctx.fillStyle = this.player.ci === 0 ? '#8fd0ff' : (this.player.ci === 1 ? '#ffd873' : '#5ff5b0');
+        ctx.fillRect(0, 0, G.W, G.H);
+        ctx.globalAlpha = 1;
+      }
+
+      this.drawHUD(ctx);
+      if (this.online) this.drawNetHUD(ctx);
+      if (this.bannerT > 0 || this.state === 'clear') this.drawBanner(ctx);
+      if (this.dialogueT > 0 && this.dialogueText && this.state !== 'clear') this.drawDialogue(ctx);
+      if (this.state === 'pause') this.drawPause(ctx);
+      if (this.state === 'dead') this.drawDead(ctx);
+    },
+
+    shakeCam() {
+      const s = G.game.shake;
+      if (s <= 0) return this.cam;
+      return {
+        x: this.cam.x + (Math.random() - 0.5) * 10 * s,
+        y: this.cam.y + (Math.random() - 0.5) * 10 * s
+      };
+    },
+
+    drawPlayer(ctx) {
+      const p = this.player;
+      const spr = G.Sprites.chars[p.ci];
+      const f = spr.frames[p.frameIndex()];
+      const alpha = p.iframes > 0 && Math.floor(p.iframes / 4) % 2 === 0 ? 0.4 : 1;
+      ctx.globalAlpha = alpha;
+      if (p.dir < 0) {
+        ctx.save();
+        ctx.translate(Math.round(p.x + p.w / 2), 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(f.img, -f.img.width / 2, Math.round(p.y + p.h - 27));
+        ctx.restore();
+      } else {
+        ctx.drawImage(f.img, Math.round(p.x + p.w / 2 - f.img.width / 2), Math.round(p.y + p.h - 27));
+      }
+      ctx.globalAlpha = 1;
+      // resplandor del farol / aura Modo Papota
+      if (p.papotaTimer > 0) {
+        G.Sprites.glow(ctx, G.Sprites.glowYellow, p.x + p.w / 2, p.y + p.h / 2, 72 + Math.sin(this.time * 0.25) * 10, 0.52);
+      }
+      const gx = p.x + p.w / 2 + p.dir * (f.hand ? (p.dir < 0 ? -f.hand.lx + 13 : f.hand.lx - 13) : 8);
+      const gy = p.y + p.h - 27 + (f.hand ? f.hand.ly : 14);
+      G.Sprites.glow(ctx, spr.glow, gx, gy + 2, 54, 0.42);
+      // estela del golpe
+      const cfgA = p.cfg;
+      if (p.attackTimer > 1 && p.attackTimer <= cfgA.atkFrames) {
+        const t = 1 - p.attackTimer / cfgA.atkFrames;
+        const rad = p.ci === 0 ? 28 : 34;
+        let cx, cy, aStart, aEnd;
+        if (p.atkDir === 'up') {
+          cx = p.x + p.w / 2;
+          cy = p.y - 6;
+          aStart = -Math.PI / 2 - 0.85 + t * 0.4;
+          aEnd = aStart + 1.3;
+        } else if (p.atkDir === 'down') {
+          cx = p.x + p.w / 2;
+          cy = p.y + p.h + 4;
+          aStart = Math.PI / 2 - 0.85 + t * 0.4;
+          aEnd = aStart + 1.3;
+        } else {
+          cx = p.dir > 0 ? p.x + p.w + 8 : p.x - 8;
+          cy = p.y + 9;
+          const a0 = -1.1 + t * 0.6;
+          aStart = p.dir > 0 ? a0 : Math.PI - a0 - 1.4;
+          aEnd = p.dir > 0 ? a0 + 1.4 : Math.PI - a0;
+        }
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.6 * (1 - t);
+        ctx.strokeStyle = p.ci === 0 ? '#6ef7ff' : (p.ci === 1 ? '#ffd34e' : '#5ff5b0');
+        ctx.lineWidth = p.ci === 0 ? 3 : (p.ci === 1 ? 4 : 3);
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, aStart, aEnd);
+        ctx.stroke();
+        if (p.ci === 2) {
+          ctx.globalAlpha = 0.35 * (1 - t);
+          ctx.strokeStyle = '#ffcf5c';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, rad + 6, aStart, aEnd);
+          ctx.stroke();
+        }
+        if (p.ci === 1 && p.attackTimer === cfgA.hitFrom) {
+          ctx.globalAlpha = 0.35;
+          ctx.fillStyle = '#ffe9a0';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 32, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    },
+
+    drawEnemy(ctx, e) {
+      if (e.dead) return;
+      let sp, idx = 0;
+      if (e.kind === 'cenizo') {
+        sp = G.Sprites.cenizo;
+        idx = 1 + Math.floor(e.t / 9) % 3;
+      } else if (e.kind === 'polilla') {
+        sp = G.Sprites.polilla;
+        idx = Math.floor(e.t / 6) % 3;
+      } else if (e.kind === 'amplificador') {
+        // parlante: cuerpo escalonado más ancho abajo, conos concéntricos y barra roja con luces
+        ctx.save();
+        const ax = Math.round(e.x), ay = Math.round(e.y);
+        ctx.fillStyle = '#3a2a4e';
+        ctx.fillRect(ax + 2, ay + 4, e.w - 4, e.h - 4);
+        ctx.fillRect(ax, ay + 8, e.w, e.h - 8);
+        ctx.fillStyle = '#ff5c7a';
+        ctx.fillRect(ax + 2, ay + 2, e.w - 4, 3);
+        ctx.fillStyle = '#ff9a9a';
+        ctx.fillRect(ax + 3, ay + 2, 1, 1);
+        ctx.fillRect(ax + e.w - 4, ay + 2, 1, 1);
+        const acx = ax + e.w / 2, acy = ay + e.h / 2 + 1;
+        ctx.fillStyle = '#1a1126';
+        ctx.beginPath(); ctx.arc(acx, acy, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#5a4a7e';
+        ctx.beginPath(); ctx.arc(acx, acy, 3, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#1a1126';
+        ctx.beginPath(); ctx.arc(acx, acy, 1, 0, Math.PI * 2); ctx.fill();
+        if (e.shootCd < 30) {
+          ctx.globalAlpha = 0.35 + (30 - e.shootCd) / 30 * 0.45;
+          ctx.strokeStyle = '#ff5c7a'; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(acx, acy, e.w + 4 + (30 - e.shootCd) * 0.3, 0, Math.PI * 2); ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        if (e.flash > 0) { ctx.globalAlpha = e.flash / 8; ctx.fillStyle = '#ffffff'; ctx.fillRect(e.x, e.y, e.w, e.h); ctx.globalAlpha = 1; }
+        ctx.restore();
+        return;
+      } else if (e.kind === 'parasito') {
+        ctx.save();
+        ctx.fillStyle = e.fleeing > 0 ? '#ff8a4c' : '#8a76c4';
+        ctx.beginPath(); ctx.arc(e.x + e.w/2, e.y + e.h/2, e.w/2, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#1a1126';
+        ctx.fillRect(Math.round(e.x + 2), Math.round(e.y + 3), 2, 2);
+        ctx.fillRect(Math.round(e.x + e.w - 4), Math.round(e.y + 3), 2, 2);
+        ctx.restore();
+        return;
+      } else if (e.kind === 'maniqui') {
+        // humanoide rígido: cabeza cuadrada, cuello fino, torso, brazos separados, piernas rectas
+        ctx.save();
+        const mx = Math.round(e.x), my = Math.round(e.y);
+        const mcol = e.state === 'dash' ? '#ff5c7a' : '#5d4278';
+        ctx.fillStyle = mcol;
+        ctx.fillRect(mx + 2, my, e.w - 4, 6);
+        ctx.fillStyle = '#c9a86a';
+        ctx.fillRect(mx + 3, my + 1, e.w - 6, 1);
+        ctx.fillStyle = '#1a1126';
+        ctx.fillRect(mx + 3, my + 3, 2, 2);
+        ctx.fillRect(mx + e.w - 5, my + 3, 2, 2);
+        ctx.fillStyle = mcol;
+        ctx.fillRect(mx + 5, my + 6, e.w - 10, 2);
+        ctx.fillRect(mx + 1, my + 8, e.w - 2, 8);
+        ctx.fillRect(mx - 1, my + 9, 2, 6);
+        ctx.fillRect(mx + e.w - 1, my + 9, 2, 6);
+        ctx.fillRect(mx + 3, my + 16, 3, e.h - 16);
+        ctx.fillRect(mx + e.w - 6, my + 16, 3, e.h - 16);
+        ctx.fillStyle = '#3a2a4e';
+        ctx.fillRect(mx + 4, my + 15, 1, 1);
+        ctx.fillRect(mx + e.w - 5, my + 15, 1, 1);
+        if (e.flash > 0) { ctx.globalAlpha = e.flash / 8; ctx.fillStyle = '#ffffff'; ctx.fillRect(e.x, e.y, e.w, e.h); ctx.globalAlpha = 1; }
+        ctx.restore();
+        return;
+      } else if (e.kind === 'eco') {
+        ctx.save();
+        ctx.globalAlpha = 0.7 + Math.sin(e.t * 0.1) * 0.3;
+        ctx.fillStyle = '#b8a0ff';
+        ctx.beginPath(); ctx.arc(e.x + e.w/2, e.y + e.h/2, e.w/2, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(e.x + e.w/2, e.y + e.h/2, 2, 0, Math.PI*2); ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.restore();
+        return;
+      } else if (e.kind === 'sintonizador') {
+        // radio portátil: cuerpo naranja con esquinas escalonadas, antena inclinada, dial con luces
+        ctx.save();
+        const sx = Math.round(e.x), sy = Math.round(e.y);
+        ctx.fillStyle = '#ff9f43';
+        ctx.fillRect(sx + 1, sy + 2, e.w - 2, e.h - 4);
+        ctx.fillRect(sx, sy + 4, e.w, e.h - 6);
+        ctx.fillStyle = '#c9a86a';
+        ctx.fillRect(sx + 2, sy - 2, 1, 3);
+        ctx.fillRect(sx + 3, sy - 3, 1, 1);
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(sx + 2, sy + 3, e.w - 4, 2);
+        ctx.fillStyle = '#2c3e50';
+        ctx.fillRect(sx + 3, sy + 6, e.w - 6, 5);
+        ctx.fillStyle = '#ffe08a';
+        ctx.fillRect(sx + 4, sy + 7, 1, 1);
+        ctx.fillRect(sx + e.w - 5, sy + 8, 1, 1);
+        ctx.fillStyle = '#2c3e50';
+        ctx.fillRect(sx + 2, sy + e.h - 2, 2, 2);
+        ctx.fillRect(sx + e.w - 4, sy + e.h - 2, 2, 2);
+        if (e.shootCd < 30) {
+          ctx.globalAlpha = 0.35 + (30 - e.shootCd) / 30 * 0.45;
+          ctx.strokeStyle = '#ff9f43'; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(sx + e.w / 2, sy + e.h / 2, e.w + 4 + (30 - e.shootCd) * 0.3, 0, Math.PI * 2); ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        if (e.flash > 0) { ctx.globalAlpha = e.flash / 8; ctx.fillStyle = '#ffffff'; ctx.fillRect(e.x, e.y, e.w, e.h); ctx.globalAlpha = 1; }
+        ctx.restore();
+        return;
+      } else if (e.kind === 'plomo') {
+        // tanque humanoide: torso ancho, hombros cuadrados, piernas cortas reforzadas, placas y remaches
+        ctx.save();
+        const px = Math.round(e.x), py = Math.round(e.y);
+        const pcol = e.state === 'dash' ? '#ff5c7a' : '#7f8c8d';
+        ctx.fillStyle = pcol;
+        ctx.fillRect(px + 2, py, e.w - 4, 5);
+        ctx.fillStyle = '#4a90d9';
+        ctx.fillRect(px + 2, py + 1, e.w - 4, 2);
+        ctx.fillStyle = '#8fd0ff';
+        ctx.fillRect(px + 3, py + 3, 2, 1);
+        ctx.fillRect(px + e.w - 5, py + 3, 2, 1);
+        ctx.fillStyle = pcol;
+        ctx.fillRect(px, py + 5, e.w, 3);
+        ctx.fillRect(px + 1, py + 8, e.w - 2, 6);
+        ctx.fillStyle = '#6a7a7b';
+        ctx.fillRect(px + 2, py + 9, e.w - 4, 1);
+        ctx.fillRect(px + 2, py + 11, e.w - 4, 1);
+        ctx.fillStyle = '#2c3e50';
+        ctx.fillRect(px + 2, py + 8, 1, 1);
+        ctx.fillRect(px + e.w - 3, py + 8, 1, 1);
+        ctx.fillStyle = pcol;
+        ctx.fillRect(px + 2, py + 14, 5, e.h - 14);
+        ctx.fillRect(px + e.w - 7, py + 14, 5, e.h - 14);
+        if (e.flash > 0) { ctx.globalAlpha = e.flash / 8; ctx.fillStyle = '#ffffff'; ctx.fillRect(e.x, e.y, e.w, e.h); ctx.globalAlpha = 1; }
+        ctx.restore();
+        return;
+      } else if (e.kind === 'ojo') {
+        sp = G.Sprites.ojo;
+        idx = e.flash > 0 ? 2 : (Math.floor(e.t / 30) % 4 === 3 ? 2 : 1);
+      } else {
+        sp = G.Sprites.boss;
+        idx = e.state === 'jump' ? 3 : (e.flash > 0 ? 2 : Math.floor(e.t / 22) % 2);
+      }
+      const img = sp.frames[Math.min(idx, sp.frames.length - 1)];
+      const cx = e.x + e.w / 2;
+      let ax, ay;
+      if (e.kind === 'cenizo') { ax = cx - img.width / 2; ay = e.y + e.h - 22; }
+      else if (e.kind === 'boss') { ax = cx - img.width / 2; ay = e.y + e.h - 76; }
+      else { ax = cx - img.width / 2; ay = e.y + e.h / 2 - img.height / 2; }
+      const flip = e.kind === 'cenizo' ? e.dir < 0 : e.dir < 0;
+      ctx.save();
+      if (flip) { ctx.translate(Math.round(cx), 0); ctx.scale(-1, 1); ctx.translate(-Math.round(cx), 0); }
+      ctx.drawImage(img, Math.round(ax), Math.round(ay));
+      ctx.restore();
+      if (e.kind === 'ojo') G.Sprites.glow(ctx, sp.glow, cx, e.y + e.h / 2, 46, 0.3);
+      if (e.kind === 'ojo' && e.shootCd < 30) {
+        ctx.save();
+        ctx.globalAlpha = 0.35 + (30 - e.shootCd) / 30 * 0.45;
+        ctx.strokeStyle = '#c88bff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, e.y + e.h / 2, 18 + (30 - e.shootCd) * 0.3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.restore();
+      }
+      if (e.kind === 'polilla') G.Sprites.glow(ctx, sp.glow, cx, e.y + e.h / 2, 34, 0.22);
+      if (e.kind === 'boss') {
+        G.Sprites.glow(ctx, sp.glow, cx, e.y + 44, 150, 0.35);
+        const tcol = e.type === 'C' ? '#7cf0ff' : (e.type === 'Z' ? '#ff6b6b' : (e.type === 'A' ? '#b48cff' : '#ff9a5c'));
+        ctx.save();
+        ctx.globalAlpha = 0.22;
+        ctx.fillStyle = tcol;
+        ctx.beginPath(); ctx.arc(cx, e.y + e.h / 2, e.w / 2 + 6, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+        if (e.shield) {
+          ctx.strokeStyle = e.shield === 1 ? '#6ef7ff' : '#ffd34e';
+          ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(cx, e.y + e.h / 2, e.w / 2 + 12, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.restore();
+      }
+      if (e.flash > 0) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = e.flash / 12;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(ax, ay, img.width, img.height);
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    },
+
+    drawPickups(ctx, cam) {
+      this.pickups.forEach((k) => {
+        if (k.taken) return;
+        const bob = Math.sin((this.time + k.t) * 0.08) * 2;
+        if (k.type === 'mota') {
+          const img = G.Sprites.items.mota[Math.floor((this.time + k.t) / 8) % 4];
+          G.Sprites.glow(ctx, G.Sprites.glowYellow, k.x + 6, k.y + 6, 34, 0.35);
+          ctx.drawImage(img, Math.round(k.x + 1), Math.round(k.y + bob));
+        } else if (k.type === 'heart') {
+          const img = G.Sprites.items.heart[Math.floor(this.time / 12) % 2];
+          G.Sprites.glow(ctx, G.Sprites.glowRed, k.x + 7, k.y + 6, 30, 0.3);
+          ctx.drawImage(img, Math.round(k.x), Math.round(k.y + bob));
+        } else if (k.type === 'farol') {
+          const img = G.Sprites.items.farol[k.lit ? 1 : 0];
+          if (k.lit) G.Sprites.glow(ctx, G.Sprites.glowYellow, k.x + 12, k.y + 12, 90, 0.4);
+          ctx.drawImage(img, Math.round(k.x), Math.round(k.y));
+        } else if (k.type === 'vinilo') {
+          const img = G.Sprites.items.vinilo[Math.floor((this.time + k.t) / 8) % 4];
+          G.Sprites.glow(ctx, G.Sprites.glowPurple, k.x + 7, k.y + 7, 42, 0.35);
+          G.Sprites.glow(ctx, G.Sprites.glowYellow, k.x + 7, k.y + 7, 28, 0.38);
+          ctx.drawImage(img, Math.round(k.x), Math.round(k.y + bob));
+        } else if (k.type === 'portal') {
+          const locked = this.def.boss && this.boss && !this.boss.dead;
+          const img = G.Sprites.items.portal[Math.floor(this.time / 9) % 4];
+          if (!locked) G.Sprites.glow(ctx, G.Sprites.glowWhite, k.x + 20, k.y + 26, 110, 0.35 + Math.sin(this.time * 0.1) * 0.1);
+          ctx.globalAlpha = locked ? 0.25 : 1;
+          ctx.drawImage(img, Math.round(k.x), Math.round(k.y + bob * 0.4));
+          ctx.globalAlpha = 1;
+        }
+      });
+    },
+
+    drawProjectiles(ctx) {
+      this.projectiles.forEach((pr) => {
+        const g = pr.color === '#ffcf6a' || pr.friendly ? G.Sprites.glowYellow : G.Sprites.glowPurple;
+        G.Sprites.glow(ctx, g, pr.x, pr.y, pr.r * 7, 0.6);
+        // estela en la dirección del movimiento
+        if (pr.friendly) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 0.45;
+          ctx.strokeStyle = pr.color;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(Math.round(pr.x - pr.vx * 3), Math.round(pr.y - pr.vy * 3));
+          ctx.lineTo(Math.round(pr.x), Math.round(pr.y));
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.fillStyle = pr.color;
+        ctx.beginPath(); ctx.arc(Math.round(pr.x), Math.round(pr.y), pr.r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(Math.round(pr.x), Math.round(pr.y), 2, 0, Math.PI * 2); ctx.fill();
+      });
+    },
+
+    drawLighting(ctx, cam) {
+      const p = this.player;
+      const px = p.x + p.w / 2 - cam.x, py = p.y + p.h / 2 - cam.y;
+      const g = ctx.createRadialGradient(px, py, 40, px, py, 285);
+      g.addColorStop(0, 'rgba(4,2,10,0)');
+      g.addColorStop(0.55, 'rgba(4,2,10,0.12)');
+      g.addColorStop(1, 'rgba(4,2,10,0.62)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, G.W, G.H);
+      ctx.fillStyle = this.world.bg.fog;
+      ctx.fillRect(0, 0, G.W, G.H);
+    },
+
+    drawHUD(ctx) {
+      const p = this.player;
+      const hearts = G.Sprites.items.heart[0];
+      for (let i = 0; i < p.maxHp; i++) {
+        ctx.globalAlpha = i < p.hp ? 1 : 0.22;
+        ctx.drawImage(hearts, 8 + i * 17, 8);
+      }
+      ctx.globalAlpha = 1;
+      const mota = G.Sprites.items.mota[1];
+      ctx.drawImage(mota, 8, 26);
+      G.textShadow(ctx, String(p.luz).padStart(2, '0'), 22, 25, 9, '#ffe9a0');
+      // barra de MODO PAPOTA (0..100 o cuenta regresiva activa)
+      const px = 54, py = 27, pw = 64, ph = 6;
+      const activePap = p.papotaTimer > 0;
+      const pctPap = activePap ? (p.papotaTimer / 840) : Math.min(1, (p.papota || 0) / 100);
+      ctx.fillStyle = 'rgba(12,8,24,0.82)';
+      ctx.fillRect(px - 1, py - 1, pw + 2, ph + 2);
+      ctx.fillStyle = '#241a38';
+      ctx.fillRect(px, py, pw, ph);
+      if (pctPap > 0) {
+        ctx.fillStyle = activePap ? ((this.time % 40 < 20) ? '#ff4d8d' : '#ffe08a') : (p.papota >= 100 ? '#ffe08a' : '#ff8a4c');
+        ctx.fillRect(px, py, Math.round(pw * pctPap), ph);
+      }
+      if (activePap) {
+        const leftHits = 3 - (p.papotaHits || 0);
+        G.textShadow(ctx, 'MODO PAPOTA! ' + leftHits + '/3', px + pw + 6, 26, 7, (this.time % 40 < 20) ? '#ffe08a' : '#ff4d8d');
+      } else if (p.papota >= 100 && (this.time % 180 < 140)) {
+        const prompt = document.body.classList.contains('touch') ? 'TOCA PAPOTA' : 'MODO PAPOTA  <F>';
+        G.textShadow(ctx, prompt, px + pw + 6, 26, 7, '#ffe08a');
+      } else {
+        G.text(ctx, 'PAPOTA', px + pw + 6, 26, 7, '#9b8ec4');
+      }
+      // equipo activo
+      const maxChar = G.Save.data.hasBeto ? 3 : 2;
+      for (let i = 0; i < maxChar; i++) {
+        const ch = G.CHARS[i];
+        const active = p.ci === i;
+        const x = 8 + i * 56;
+        G.text(ctx, ch.name, x, 44, 7, active ? '#fff3c0' : '#5f5878');
+        if (active) {
+          ctx.fillStyle = i === 0 ? '#8fd0ff' : (i === 1 ? '#ffd873' : '#5ff5b0');
+          ctx.fillRect(x, 53, G.textWidth(ch.name, 7), 1);
+        }
+      }
+      G.text(ctx, 'Q ATRÁS · W ADELANTE', 8 + maxChar * 56 + 4, 44, 7, '#8d84ab');
+      // arma equipada
+      if (p.hasGuitar || p.hasBass) {
+        const wname = p.weapon === 1 ? 'GUITARRA' : (p.weapon === 2 ? 'BAJO' : 'PUÑO');
+        const wcol = p.weapon === 1 ? '#6ef7ff' : (p.weapon === 2 ? '#ffd34e' : '#ffffff');
+        G.text(ctx, 'INSTRUMENTO: ' + wname, 8, 56, 7, wcol);
+        const hint = p.hasGuitar && p.hasBass ? 'A/D' : (p.hasGuitar ? 'A' : 'D');
+        G.text(ctx, hint, 8 + G.textWidth('INSTRUMENTO: ' + wname, 7) + 4, 56, 7, '#8d84ab');
+      }
+      if (p.comboCount > 1) {
+        const bonus = Math.max(0, p.comboCount - 1);
+        G.text(ctx, 'COMBO x' + p.comboCount + (bonus > 0 ? '  +' + bonus : ''), 8, 66, 7, '#ffe08a');
+      }
+      // indicador de pulso musical: el aro se llena y se cierra justo en el beat
+      const pulse = G.Audio.beatPulse();
+      const bx = G.W - 62, by = 44;
+      // el aro se pone dorado solo dentro de la ventana real de doble daño
+      const ready = G.Audio.onBeat(0.2);
+      ctx.globalAlpha = 0.22;
+      ctx.strokeStyle = '#6a7ba8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(bx, by, 12, 0, Math.PI * 2);
+      ctx.stroke();
+      // aro que avanza hacia el próximo beat
+      ctx.globalAlpha = ready ? 1 : 0.8;
+      ctx.strokeStyle = ready ? '#ffe08a' : '#8fd0ff';
+      ctx.beginPath();
+      ctx.arc(bx, by, 12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - pulse));
+      ctx.stroke();
+      // centro: respira lento y se agranda solo en el beat
+      const breathe = 3 + 1.4 * Math.sin(this.time * 0.06);
+      ctx.globalAlpha = ready ? 1 : 0.65;
+      ctx.fillStyle = ready ? '#ffe08a' : '#8fd0ff';
+      ctx.beginPath();
+      ctx.arc(bx, by, ready ? 6 : breathe, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      G.text(ctx, ready ? 'AHORA' : 'PULSO', bx, by + 20, 6, ready ? '#ffe08a' : '#8d84ab', 'center');
+      G.textShadow(ctx, this.def.zone + ' · ' + this.def.name, G.W - 8, 9, 8, '#e6dcff', 'right');
+      // texto persistente de tutorial (beat/combo) mientras no se completa
+      if (this.levelIndex === 0 && this.dialogueT <= 0) {
+        if (this.beatTutorial && !this.beatTutorialDone) {
+          G.text(ctx, 'ATACÁ EN EL PULSO (CÍRCULO ARRIBA)', G.W / 2, G.uiBottom(10), 7, '#ffe08a', 'center');
+        } else if (this.comboTutorial && !this.comboTutorialDone) {
+          G.text(ctx, 'ENCADENÁ 2 GOLPES SEGUIDOS', G.W / 2, G.uiBottom(10), 7, '#ffe08a', 'center');
+        }
+      }
+
+      // barra del jefe: solo cuando se entra a la arena
+      if (this.boss && !this.boss.dead && Math.abs(this.player.x - this.boss.x) < 380) {
+        const bw = 220, bx = (G.W - bw) / 2, by = G.uiBottom(22);
+        ctx.fillStyle = 'rgba(10,4,12,0.75)';
+        ctx.fillRect(bx - 2, by - 2, bw + 4, 10);
+        ctx.fillStyle = '#3a0d1c';
+        ctx.fillRect(bx, by, bw, 6);
+        const pct = Math.max(0, this.boss.hp / this.boss.maxHp);
+        const grd = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+        grd.addColorStop(0, '#ff6a3c');
+        grd.addColorStop(1, '#ffd07a');
+        ctx.fillStyle = grd;
+        ctx.fillRect(bx, by, bw * pct, 6);
+        const bname = (this.boss.bossName || 'EL PRODUCTOR');
+        G.text(ctx, bname, G.W / 2, by - 12, 7, '#ffcf9a', 'center');
+        if (this.boss.shield) {
+          const sh = this.boss.shield === 1 ? 'ESCUDO: GUITARRA (1)' : 'ESCUDO: BAJO (2)';
+          G.text(ctx, sh, G.W / 2, by - 22, 6, this.boss.shield === 1 ? '#6ef7ff' : '#ffd34e', 'center');
+        }
+      }
+    },
+
+    drawBanner(ctx) {
+      const t = this.state === 'clear' ? 60 : this.bannerT;
+      const a = Math.min(1, t / 40);
+      ctx.globalAlpha = a;
+      if (this.state === 'clear') {
+        // tarjeta de resultados de la zona
+        const bxd = 72, byd = 66, bwd = G.W - 144, bhd = 118;
+        ctx.fillStyle = 'rgba(8,5,18,0.86)';
+        ctx.fillRect(bxd, byd, bwd, bhd);
+        ctx.strokeStyle = 'rgba(255,224,138,0.55)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bxd + 0.5, byd + 0.5, bwd - 1, bhd - 1);
+        G.textShadow(ctx, 'ZONA COMPLETADA', G.W / 2, byd + 12, 13, '#ffe9a8', 'center');
+        G.text(ctx, this.def.zone.toUpperCase() + ' · ' + this.def.name, G.W / 2, byd + 32, 8, '#b8a8e8', 'center');
+        const secs = Math.floor(this.time / 60);
+        const mm = Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+        const cols = [
+          ['AURA', String(this.player.luz), '#ffe08a'],
+          ['TIEMPO', mm, '#ffffff'],
+          ['CAÍDAS', String(this.deaths), '#ff9a8a'],
+          ['CLONES', String(this.kills || 0), '#9be6a0']
+        ];
+        cols.forEach((c, i) => {
+          G.text(ctx, c[0], bxd + 14 + i * 78, byd + 50, 7, '#8d84ab');
+          G.text(ctx, c[1], bxd + 14 + i * 78, byd + 61, 12, c[2]);
+        });
+        const rank = this.calcRank();
+        const rcol = rank === 'S' ? '#ffe08a' : (rank === 'A' ? '#9be6a0' : '#8fd0ff');
+        G.textShadow(ctx, 'RANGO ' + rank, G.W / 2, byd + 80, 14, rcol, 'center');
+        const bonus = this.gotVinilo ? '★ VINILO DORADO RECOGIDO' : (this.deaths === 0 ? 'SIN CAÍDAS  +5 AURA' : (this.levelIndex < G.Levels.count - 1 ? 'SIGUIENTE ZONA...' : 'ÚLTIMA ZONA...'));
+        G.text(ctx, bonus, G.W / 2, byd + 102, 7, this.gotVinilo ? '#ffd34e' : (this.deaths === 0 ? '#9be6a0' : '#8d84ab'), 'center');
+      }
+      ctx.globalAlpha = 1;
+    },
+
+    drawDialogue(ctx) {
+      const a = Math.min(1, this.dialogueT / 30);
+      ctx.globalAlpha = a;
+      const txt = this.dialogueText;
+      const w = G.textWidth(txt, 8) + 24;
+      const x = (G.W - w) / 2, y = G.uiBottom(22);
+      ctx.fillStyle = 'rgba(8,6,16,0.82)';
+      ctx.fillRect(x, y, w, 20);
+      ctx.strokeStyle = 'rgba(220,200,255,0.4)';
+      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 19);
+      G.text(ctx, txt, G.W / 2, y + 6, 8, '#efe6ff', 'center');
+      ctx.globalAlpha = 1;
+    },
+
+    drawPause(ctx) {
+      ctx.fillStyle = 'rgba(6,3,12,0.78)';
+      ctx.fillRect(0, 0, G.W, G.H);
+      G.textShadow(ctx, 'PAUSA', G.W / 2, 48, 20, '#fff3d0', 'center');
+      const items = this.pauseItems();
+      const st = G.Save.data.settings;
+      items.forEach((it, i) => {
+        const y = 88 + i * 22;
+        const sel = i === this.pauseSel;
+        if (sel) {
+          ctx.fillStyle = 'rgba(120,100,220,0.3)';
+          ctx.fillRect(G.W / 2 - 92, y - 4, 184, 17);
+          G.text(ctx, '>', G.W / 2 - 88, y, 10, '#ffe08a');
+        }
+        const col = sel ? '#fff3c0' : '#bdb2d8';
+        if (it.type === 'slider') {
+          G.text(ctx, it.label, G.W / 2 - 70, y, 9, col);
+          const v = st[it.key];
+          for (let s = 0; s < 10; s++) {
+            ctx.fillStyle = s < Math.round(v * 10) ? (sel ? '#ffe08a' : '#9b8ec4') : 'rgba(255,255,255,0.14)';
+            ctx.fillRect(G.W / 2 + 14 + s * 10, y + 2, 8, 6);
+          }
+        } else if (it.type === 'toggle') {
+          G.text(ctx, it.label, G.W / 2 - 70, y, 9, col);
+          G.text(ctx, st.muted ? 'SÍ' : 'NO', G.W / 2 + 60, y, 9, st.muted ? '#ff9a8a' : '#9be6a0');
+        } else {
+          G.text(ctx, it.label, G.W / 2 - 70, y, 9, col);
+        }
+      });
+      G.text(ctx, '↑ ↓ elegir   ·   ← → ajustar   ·   ENTER confirmar', G.W / 2, G.uiBottom(24), 7, '#8d84ab', 'center');
+    },
+
+    drawDead(ctx) {
+      ctx.fillStyle = 'rgba(12,2,8,0.72)';
+      ctx.fillRect(0, 0, G.W, G.H);
+              G.textShadow(ctx, 'SE CORTÓ EL SONIDO', G.W / 2, 74, 18, '#ffb0a0', 'center');
+      G.text(ctx, 'Todavía queda pulso.', G.W / 2, 100, 8, '#c8b8d0', 'center');
+      ['REINICIAR ZONA', 'VOLVER AL TÍTULO'].forEach((label, i) => {
+        const sel = i === this.deadSel;
+        const y = 136 + i * 22;
+        if (sel) { ctx.fillStyle = 'rgba(200,90,90,0.24)'; ctx.fillRect(G.W / 2 - 110, y - 4, 220, 17); G.text(ctx, '>', G.W / 2 - 106, y, 10, '#ffe08a'); }
+        G.text(ctx, label, G.W / 2 - 88, y, 9, sel ? '#fff3c0' : '#bdb2d8');
+      });
+    }
+  };
+
+  G.game.scene('play', P);
+})();

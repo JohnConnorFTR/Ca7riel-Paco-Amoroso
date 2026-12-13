@@ -1,0 +1,198 @@
+/* LUMEN — arranque, bucle principal y escalado del canvas */
+(function () {
+  const G = window.G;
+
+  G.Save.load();
+  G.Sprites.init();
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  ctx.imageSmoothingEnabled = false;
+
+  // píxeles de juego que se pueden perder abajo: son solo relleno de suelo,
+  // así la imagen llena el ancho de la pantalla sin cortar el HUD de arriba
+  const CROP_BOTTOM = 48;
+
+  function resize() {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    // en celular, la franja de abajo queda libre para los botones
+    const stage = document.getElementById('stage');
+    const strip = stage ? parseFloat(getComputedStyle(stage).paddingBottom) || 0 : 0;
+    const avail = vh - strip;
+    const fitScale = Math.min(vw / G.W, avail / G.H);
+    const coverScale = Math.min(vw / G.W, avail / (G.H - CROP_BOTTOM));
+    // en juego se llena la pantalla; en los menús se ve completo
+    const cover = document.body.classList.contains('inplay');
+    const scale = cover ? Math.max(fitScale, coverScale) : fitScale;
+    // parte del alto que queda fuera de la pantalla: el HUD se dibuja más arriba
+    const cropPx = Math.max(0, G.H * scale - avail);
+    G.safeBottom = Math.min(CROP_BOTTOM, Math.ceil(cropPx / scale));
+    const w = Math.floor(G.W * scale) + 'px', h = Math.floor(G.H * scale) + 'px';
+    canvas.style.width = w;
+    canvas.style.height = h;
+    const wrap = document.getElementById('wrap');
+    wrap.style.width = w;
+    wrap.style.height = h;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // el teclado solo responde si la página tiene el foco: se lo damos al tocar
+  document.addEventListener('pointerdown', () => {
+    window.focus();
+    canvas.focus();
+  }, { passive: true });
+
+  // desbloquear audio con el primer gesto del usuario
+  function unlock() {
+    G.Audio.unlock();
+    G.Audio.applyVolumes();
+    window.removeEventListener('keydown', unlock);
+    window.removeEventListener('pointerdown', unlock);
+  }
+
+  canvas.setAttribute('tabindex', '0');
+  window.addEventListener('keydown', unlock);
+  window.addEventListener('pointerdown', unlock);
+
+  // silencio global
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyM' && !e.repeat) {
+      const st = G.Save.data.settings;
+      st.muted = !st.muted;
+      G.Audio.applyVolumes();
+      G.Save.write();
+    }
+  });
+
+  // controles táctiles
+  // solo en pantallas táctiles de verdad: una notebook con dedos sigue usando teclado
+  const isTouch = /touch=1/.test(location.search) ||
+    (!/touch=0/.test(location.search) && matchMedia('(pointer: coarse)').matches);
+  if (isTouch) {
+    document.body.classList.add('touch');
+    resize();
+    // en los menús: tocar el lienzo elige y deslizar mueve la selección
+    const tap = (code, holdMs) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+      if (holdMs) setTimeout(() => window.dispatchEvent(new KeyboardEvent('keyup', { code })), holdMs);
+      else window.dispatchEvent(new KeyboardEvent('keyup', { code }));
+    };
+    let sx = 0, sy = 0;
+    canvas.addEventListener('pointerdown', (e) => { sx = e.clientX; sy = e.clientY; });
+    canvas.addEventListener('pointerup', (e) => {
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      if (Math.abs(dy) > 28 && Math.abs(dy) > Math.abs(dx)) tap(dy < 0 ? 'ArrowUp' : 'ArrowDown');
+      else if (Math.abs(dx) > 28 && Math.abs(dx) > Math.abs(dy)) tap(dx < 0 ? 'ArrowLeft' : 'ArrowRight', 120);
+      else tap('Enter');
+    });
+  }
+
+  const pad = document.getElementById('touch');
+  if (pad) {
+    pad.querySelectorAll('.tbtn').forEach((btn) => {
+      const action = btn.dataset.action;
+      const press = (e) => {
+        e.preventDefault();
+        btn.classList.add('on');
+        G.Input.press(action);
+      };
+      const release = (e) => {
+        e.preventDefault();
+        btn.classList.remove('on');
+        G.Input.release(action);
+      };
+      btn.addEventListener('pointerdown', press);
+      btn.addEventListener('pointerup', release);
+      btn.addEventListener('pointercancel', release);
+      btn.addEventListener('pointerleave', release);
+      btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    });
+  }
+
+  // joystick de movimiento: cuatro zonas digitales (izquierda, derecha, arriba, abajo)
+  const stick = document.getElementById('stick');
+  const knob = document.getElementById('stick-knob');
+  if (stick && knob) {
+    const AXES = ['left', 'right', 'up', 'down'];
+    const state = { left: false, right: false, up: false, down: false };
+    let active = null;
+
+    const apply = (nx, ny) => {
+      const want = {
+        left: nx < -0.38, right: nx > 0.38,
+        up: ny < -0.45, down: ny > 0.45
+      };
+      for (const a of AXES) {
+        if (want[a] === state[a]) continue;
+        state[a] = want[a];
+        if (want[a]) G.Input.press(a); else G.Input.release(a);
+      }
+      stick.classList.toggle('on', state.left || state.right || state.up || state.down);
+    };
+
+    const track = (e) => {
+      const r = stick.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width / 2);
+      const dy = e.clientY - (r.top + r.height / 2);
+      const len = Math.hypot(dx, dy);
+      const limit = r.width / 2 - 6;
+      const k = len > limit ? limit / len : 1;
+      knob.style.transform = 'translate(' + (dx * k).toFixed(1) + 'px,' + (dy * k).toFixed(1) + 'px)';
+      const mag = Math.min(1, len / limit);
+      if (len < 1) { apply(0, 0); return; }
+      apply((dx / len) * mag, (dy / len) * mag);
+    };
+
+    const reset = () => {
+      active = null;
+      knob.style.transform = 'translate(0,0)';
+      apply(0, 0);
+    };
+
+    stick.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      active = e.pointerId;
+      try { stick.setPointerCapture(e.pointerId); } catch (err) { /* sin captura, sigue el arrastre */ }
+      track(e);
+    });
+    stick.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== active) return;
+      e.preventDefault();
+      track(e);
+    });
+    stick.addEventListener('pointerup', reset);
+    stick.addEventListener('pointercancel', reset);
+    stick.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  G.game.go('title');
+
+  const STEP = 1 / 60;
+  let acc = 0, last = performance.now();
+  let lastInPlay = null;
+
+  function loop(now) {
+    requestAnimationFrame(loop);
+    let dt = (now - last) / 1000;
+    last = now;
+    if (dt > 0.25) dt = 0.25;
+    acc += dt;
+    let guard = 0;
+    while (acc >= STEP && guard < 5) {
+      G.game.update();
+      G.Input.endFrame();
+      acc -= STEP;
+      guard++;
+    }
+    G.game.draw(ctx);
+    // los botones táctiles solo se ven mientras se juega
+    const inPlay = G.game.curName === 'play';
+    if (inPlay !== lastInPlay) {
+      lastInPlay = inPlay;
+      document.body.classList.toggle('inplay', inPlay);
+      resize();
+    }
+  }
+  requestAnimationFrame(loop);
+})();

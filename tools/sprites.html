@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>CA7RIEL &amp; PACO — galería de sprites</title>
+<style>
+  body { margin:0; background:#0b0a14; }
+  canvas { image-rendering: pixelated; display:block; }
+</style>
+</head>
+<body>
+<canvas id="c" width="900" height="620"></canvas>
+<script src="../js/core.js"></script>
+<script src="../js/sprites.js"></script>
+<script>
+  G.Sprites.init();
+  const c = document.getElementById('c'), x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  x.fillStyle = '#141024'; x.fillRect(0, 0, 900, 620);
+
+  function row(list, y, scale, label) {
+    let px = 12;
+    list.forEach((f) => {
+      x.drawImage(f, px, y, f.width * scale, f.height * scale);
+      px += f.width * scale + 4;
+    });
+    G.text(x, label, 12, y + 120, 8, '#8d84ab');
+  }
+
+  G.text(x, 'CA7RIEL', 12, 8, 8, '#ffd873');
+  row(G.Sprites.c7.frames.map((f) => f.img), 20, 3.6, '');
+  G.text(x, 'PACO', 12, 160, 8, '#8fd0ff');
+  row(G.Sprites.paco.frames.map((f) => f.img), 172, 3.6, '');
+
+  let gx = 12;
+  [G.Sprites.cenizo, G.Sprites.polilla, G.Sprites.ojo].forEach((sp) => {
+    sp.frames.forEach((f) => {
+      x.drawImage(f.img, gx, 330, f.img.width * 3, f.img.height * 3);
+      gx += f.img.width * 3 + 4;
+    });
+    gx += 12;
+  });
+  G.text(x, 'ENEMIGOS', 12, 318, 8, '#8d84ab');
+
+  // tiles de la zona
+  const sheet = G.Sprites.tiles.obsidian;
+  x.drawImage(sheet, 12, 420, sheet.width * 3, 48);
+  G.text(x, 'TILES', 12, 470, 8, '#8d84ab');
+
+  // items
+  let ix = 12;
+  [G.Sprites.items.mota[1], G.Sprites.items.heart[0], G.Sprites.items.farol[1], G.Sprites.items.portal[0]].forEach((im) => {
+    x.drawImage(im, ix, 500, im.width * 2.4, im.height * 2.4);
+    ix += im.width * 2.4 + 16;
+  });
+  G.text(x, 'ITEMS', 12, 585, 8, '#8d84ab');
+
+  x.drawImage(G.Sprites.boss.frames[0].img, 640, 320, 150, 157);
+  G.text(x, 'EL PRODUCTOR', 640, 484, 8, '#ff9a8a');
+  window.__ready = true;
+</script>
+</body>
+</html>

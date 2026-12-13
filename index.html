@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CA7RIEL &amp; PACO — MODO PAPOTA · Sitio oficial</title>
+<meta name="description" content="CA7RIEL & PACO: MODO PAPOTA. Juego de plataformas y acción pixel-art. Jugá en el navegador, descargá la versión de Android o PC, o jugá online de a 2 por código.">
+<meta name="theme-color" content="#0a0714">
+<meta property="og:title" content="CA7RIEL &amp; PACO — MODO PAPOTA">
+<meta property="og:description" content="Plataformas y acción pixel-art con música sintetizada. Web, Android, PC y modo online de 2 jugadores.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<style>
+  :root {
+    --bg: #07050e;
+    --bg2: #0f0a20;
+    --panel: rgba(22, 15, 44, 0.82);
+    --line: #3b2b6b;
+    --ink: #e9e2ff;
+    --dim: #a79bc8;
+    --yellow: #ffe08a;
+    --pink: #ff4d8d;
+    --cyan: #6ef7ff;
+    --green: #9be6a0;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    min-height: 100%;
+    background:
+      radial-gradient(1100px 600px at 50% -10%, #2a1750 0%, rgba(7,5,14,0) 62%),
+      radial-gradient(700px 500px at 85% 100%, rgba(110,247,255,0.10) 0%, rgba(7,5,14,0) 70%),
+      linear-gradient(180deg, var(--bg) 0%, var(--bg2) 100%);
+    color: var(--ink);
+    font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+  }
+  /* líneas de barrido tipo CRT, sin tapar la lectura */
+  body::after {
+    content: "";
+    position: fixed; inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(180deg, rgba(255,255,255,0.035) 0 1px, rgba(0,0,0,0) 1px 3px);
+    z-index: 9;
+  }
+  .wrap { width: min(1080px, 100% - 32px); margin: 0 auto; padding: 32px 0 56px; }
+  header { text-align: center; padding: 18px 0 6px; }
+  .kicker {
+    display: inline-block;
+    font-size: 11px; letter-spacing: 3px; text-transform: uppercase;
+    color: var(--yellow);
+    border: 1px solid var(--line); border-radius: 999px;
+    padding: 5px 14px; margin-bottom: 16px;
+    background: rgba(255,224,138,0.06);
+  }
+  h1 {
+    margin: 0;
+    font-size: clamp(30px, 8vw, 68px);
+    line-height: 1.02;
+    letter-spacing: 2px;
+    color: #fff6d8;
+    text-shadow: 0 0 18px rgba(255,224,138,0.45), 4px 4px 0 #5a2a8a;
+  }
+  h1 span { display: block; font-size: clamp(14px, 3.4vw, 24px); letter-spacing: 8px; color: var(--cyan); text-shadow: 0 0 14px rgba(110,247,255,0.5); margin-top: 12px; }
+  .sub { color: var(--dim); max-width: 620px; margin: 18px auto 0; font-size: 14px; }
+  .hero-actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin: 26px 0 8px; }
+
+  section { margin-top: 40px; }
+  h2 {
+    font-size: 13px; letter-spacing: 4px; text-transform: uppercase;
+    color: var(--yellow); margin: 0 0 16px;
+    display: flex; align-items: center; gap: 12px;
+  }
+  h2::after { content: ""; height: 1px; flex: 1; background: linear-gradient(90deg, var(--line), rgba(59,43,107,0)); }
+
+  /* ---------- botones ---------- */
+  .btn {
+    position: relative;
+    display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+    min-height: 74px;
+    width: 100%;
+    padding: 14px 18px;
+    border-radius: 12px;
+    border: 2px solid var(--line);
+    background: linear-gradient(180deg, rgba(45,30,86,0.95), rgba(24,16,46,0.95));
+    color: var(--ink);
+    font: inherit; text-align: left; text-decoration: none;
+    cursor: pointer;
+    transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease;
+  }
+  .btn:hover, .btn:focus-visible { transform: translateY(-2px); border-color: var(--yellow); box-shadow: 0 8px 24px rgba(255,224,138,0.18); outline: none; }
+  .btn:active { transform: translateY(0); }
+  .btn .big { font-size: 16px; font-weight: 700; letter-spacing: 1px; }
+  .btn .small { font-size: 12px; color: var(--dim); }
+  .btn.primary {
+    border-color: var(--pink);
+    background: linear-gradient(180deg, #ff4d8d, #b3185a);
+    color: #fff;
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.12) inset, 0 10px 30px rgba(255,77,141,0.32);
+  }
+  .btn.primary .small { color: #ffe3ef; }
+  .btn.primary:hover { box-shadow: 0 12px 34px rgba(255,77,141,0.45); border-color: #ffd0e0; }
+  .btn.soon { opacity: .72; }
+  .tag {
+    position: absolute; top: 10px; right: 12px;
+    font-size: 10px; letter-spacing: 1px;
+    color: #0a0714; background: var(--yellow);
+    border-radius: 999px; padding: 2px 8px;
+  }
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+  .note { font-size: 12px; color: var(--dim); margin-top: 10px; }
+  .note b { color: var(--yellow); }
+
+  .cards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 16px 18px;
+  }
+  .card h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: 2px; color: var(--cyan); text-transform: uppercase; }
+  .card p { margin: 0; font-size: 13px; color: var(--dim); }
+  .keys { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); font-size: 13px; }
+  .keys div { color: var(--dim); }
+  kbd {
+    display: inline-block; min-width: 22px; text-align: center;
+    padding: 1px 6px; margin-right: 6px;
+    border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px;
+    background: #150f2c; color: var(--yellow); font: inherit; font-size: 12px;
+  }
+  .ios-guide {
+    display: flex; align-items: center; gap: 10px;
+    margin-top: 12px; padding: 10px 12px;
+    border-left: 3px solid var(--cyan);
+    background: rgba(110,247,255,0.07);
+    border-radius: 0 8px 8px 0;
+    font-size: 12.5px; color: #cfeeff;
+  }
+  footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); color: #7b6f99; font-size: 12px; text-align: center; }
+  footer a { color: var(--dim); }
+  #toast {
+    position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 20px);
+    background: #150f2c; border: 1px solid var(--yellow); color: var(--yellow);
+    padding: 12px 18px; border-radius: 10px; font-size: 13px;
+    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 20;
+    max-width: calc(100% - 32px); text-align: center;
+  }
+  #toast.on { opacity: 1; transform: translate(-50%, 0); }
+  @media (max-width: 520px) {
+    .wrap { padding-top: 20px; }
+    .btn { min-height: 68px; }
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="kicker">Juego de fans · sin fines comerciales</div>
+      <h1>CA7RIEL &amp; PACO<span>MODO PAPOTA</span></h1>
+      <p class="sub">
+        Dos músicos, cinco zonas y un Productor que quiere apagar la música para siempre.
+        Plataformas, golpes al pulso y Modo Papota. Jugá solo o con un amigo por código.
+      </p>
+      <div class="hero-actions">
+        <a class="btn primary" href="jugar.html" style="max-width:340px">
+          <span class="big">JUGAR AHORA (WEB)</span>
+          <span class="small">PC · Android · iOS · sin instalar nada</span>
+        </a>
+      </div>
+    </header>
+
+    <section>
+      <h2>Descargas</h2>
+      <div class="grid">
+        <a class="btn" id="btn-android" href="./downloads/ca7riel-paco-modo-papota.apk" download>
+          <span class="tag" data-role="tag">APK</span>
+          <span class="big">DESCARGAR PARA ANDROID</span>
+          <span class="small">APK con el juego adentro · funciona sin internet en 1 jugador</span>
+        </a>
+        <a class="btn" id="btn-pc" href="./downloads/ca7riel-paco-setup.exe" download>
+          <span class="tag" data-role="tag">PC</span>
+          <span class="big">DESCARGAR PARA PC</span>
+          <span class="small">Instalador para Windows · ventana completa</span>
+        </a>
+        <a class="btn" id="btn-ios" href="jugar.html">
+          <span class="tag" data-role="tag">iOS</span>
+          <span class="big">JUGAR EN iOS (IPHONE / iPAD)</span>
+          <span class="small">Funciona en Safari, sin App Store</span>
+        </a>
+      </div>
+      <div class="ios-guide">
+        <span>En Safari tocá <b>Compartir</b> → <b>Agregar a pantalla de inicio</b> para jugarlo como App.</span>
+      </div>
+      <p class="note">Los enlaces de descarga se cambian en <b>index.html</b>: buscá <b>LINKS</b> al final del archivo.</p>
+    </section>
+
+    <section>
+      <h2>Modo online (2 jugadores)</h2>
+      <div class="cards">
+        <div class="card">
+          <h3>Por código</h3>
+          <p>Uno crea la partida y comparte el código de 5 letras. El otro lo escribe y entra. Sin cuentas y sin instalar nada.</p>
+        </div>
+        <div class="card">
+          <h3>Cómo entrar</h3>
+          <p>En el menú del juego elegí <b>ONLINE (2 JUGADORES)</b>. Después <b>CREAR PARTIDA</b> o <b>UNIRSE POR CÓDIGO</b>.</p>
+        </div>
+        <div class="card">
+          <h3>Redes</h3>
+          <p>Funciona mejor con los dos en Wi-Fi. Algunas redes móviles bloquean la conexión directa entre teléfonos.</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Controles rápidos</h2>
+      <div class="cards">
+        <div class="card">
+          <h3>Teclado</h3>
+          <div class="keys">
+            <div><kbd>←</kbd><kbd>→</kbd> mover</div>
+            <div><kbd>↑</kbd><kbd>↓</kbd> apuntar</div>
+            <div><kbd>Espacio</kbd> saltar</div>
+            <div><kbd>D</kbd> atacar</div>
+            <div><kbd>A</kbd> instrumento</div>
+            <div><kbd>S</kbd> puño</div>
+            <div><kbd>E</kbd> impulso</div>
+            <div><kbd>F</kbd> Modo Papota</div>
+            <div><kbd>Q</kbd><kbd>W</kbd> personaje</div>
+            <div><kbd>Esc</kbd> pausa</div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Celular</h3>
+          <p>Joystick para mover, botones para saltar, atacar e impulso. El botón <b>PAPOTA</b> aparece cuando la barra llega al 100%. Se juega en horizontal.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      CA7RIEL &amp; PACO — MODO PAPOTA · Powered by JohnConnor ·
+      <a href="jugar.html">Jugar</a>
+    </footer>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    /* ===== Enlaces de descarga: cambiá estas dos rutas ===== */
+    const LINKS = {
+      android: './downloads/ca7riel-paco-modo-papota.apk',
+      pc: './downloads/ca7riel-paco-setup.exe'
+    };
+
+    (function () {
+      const toast = document.getElementById('toast');
+      let toastT = 0;
+      function say(text) {
+        toast.textContent = text;
+        toast.classList.add('on');
+        clearTimeout(toastT);
+        toastT = setTimeout(() => toast.classList.remove('on'), 3200);
+      }
+
+      function bind(id, url, label) {
+        const el = document.getElementById(id);
+        el.href = url;
+        // si el archivo todavía no está subido, avisamos sin mandar a una página 404
+        fetch(url, { method: 'HEAD' })
+          .then((r) => {
+            if (r.ok) return;
+            el.classList.add('soon');
+            const tag = el.querySelector('[data-role="tag"]');
+            if (tag) tag.textContent = 'PRÓXIMAMENTE';
+            el.addEventListener('click', (e) => {
+              e.preventDefault();
+              say('La descarga de ' + label + ' todavía no está subida. Mientras tanto, jugá la versión web.');
+            });
+          })
+          .catch(() => { /* file:// o sin red: dejamos el enlace como está */ });
+      }
+
+      bind('btn-android', LINKS.android, 'Android');
+      bind('btn-pc', LINKS.pc, 'PC');
+    })();
+  </script>
+</body>
+</html>

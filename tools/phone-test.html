@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Prueba de celular</title>
+<style>
+  body { margin: 0; padding: 14px; background: #14121c; font: 12px monospace; color: #cfc4e8; display: flex; gap: 18px; align-items: flex-start; }
+  .view { flex: none; }
+  .phone { background: #000; border-radius: 4px; overflow: hidden; }
+  .phone iframe { display: block; border: 0; }
+  .v iframe { width: 390px; height: 844px; }
+  .h iframe { width: 844px; height: 390px; }
+  .cap { margin: 4px 0 0; text-align: center; color: #8d84ab; }
+  /* ?only=v|h: deja una sola vista y la agranda */
+  body.single .view { display: none; }
+  body.single.v .view[data-view="v"], body.single.h .view[data-view="h"] { display: block; }
+  body.single.v .view[data-view="v"] { zoom: 0.74; }
+  body.single.h .view[data-view="h"] { zoom: 0.8; }
+</style>
+</head>
+<body>
+  <div class="view" data-view="v">
+    <div class="phone v"><iframe src="../index.html?touch=1" title="Vertical 390 x 844"></iframe></div>
+    <p class="cap">VERTICAL 390 x 844</p>
+  </div>
+  <div class="view" data-view="h">
+    <div class="phone h"><iframe src="../index.html?touch=1" title="Horizontal 844 x 390"></iframe></div>
+    <p class="cap">HORIZONTAL 844 x 390</p>
+  </div>
+<script>
+  const only = new URLSearchParams(location.search).get('only');
+  if (only === 'v' || only === 'h') document.body.classList.add('single', only);
+
+  // salta el menú y arranca la partida en cada teléfono
+  document.querySelectorAll('iframe').forEach((f) => {
+    f.addEventListener('load', () => {
+      const w = f.contentWindow;
+      if (w.G && w.G.game) w.G.game.go('play', { level: 0 });
+    });
+  });
+</script>
+</body>
+</html>

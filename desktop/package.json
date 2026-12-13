@@ -1,0 +1,22 @@
+{
+  "name": "ca7riel-paco-modo-papota",
+  "productName": "MODO PAPOTA",
+  "version": "1.0.0",
+  "description": "CA7RIEL & PACO — MODO PAPOTA (ventana de escritorio)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win"
+  },
+  "build": {
+    "appId": "com.johnconnor.papota",
+    "productName": "MODO PAPOTA",
+    "files": ["main.js", "package.json", "../jugar.html", "../index.html", "../manifest.json", "../icon.svg", "../style.css", "../js/**", "../downloads/**"],
+    "win": { "target": "nsis" },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true }
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  }
+}
