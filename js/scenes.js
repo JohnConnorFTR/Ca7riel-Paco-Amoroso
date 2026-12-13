@@ -74,6 +74,7 @@
     update() {
       this.t++;
       this.sel = navMenu(this.items.length, this.sel);
+      if (this.offlineT > 0) this.offlineT--;
       if (G.Input.pressed('confirm')) {
         G.Audio.sfx('confirm');
         const d = G.Save.data;
@@ -83,7 +84,11 @@
         } else if (this.sel === 1) {
           const lv = Math.min(d.level || 0, G.Levels.count - 1);
           G.game.go('story', { mode: 'before', level: lv });
-        } else if (this.sel === 2) G.game.go('online');
+        } else if (this.sel === 2) {
+          // sin conexión no hay partida online: se queda en el título con el aviso
+          if (!navigator.onLine) { this.offlineT = 180; G.Audio.sfx('deny'); }
+          else G.game.go('online');
+        }
         else if (this.sel === 3) G.game.go('zones');
         else if (this.sel === 4) G.game.go('options');
         else if (this.sel === 5) G.game.go('controls');
@@ -111,6 +116,7 @@
       G.textShadow(ctx, 'M O D O   P A P O T A', G.W / 2, 74, 12, '#8fd0ff', 'center', '#12183a');
 
               drawMenu(ctx, this.items, this.sel, 70, 123, 17, 10);
+      if (this.offlineT > 0) G.textShadow(ctx, 'SIN CONEXIÓN · SOLO MODO 1 JUGADOR', G.W / 2, 230, 10, '#ff9a8a', 'center', 'rgba(0,0,0,0.8)');
       const total = (G.Save.data.totalLuz || 0);
       G.text(ctx, 'AURA TOTAL  ' + total, 14, 20, 8, total > 0 ? '#ffe08a' : '#6f6688');
       if (G.Save.data.finished) G.text(ctx, 'CAMPAÑA COMPLETADA', G.W - 14, 20, 8, '#9be6a0', 'right');

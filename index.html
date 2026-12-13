@@ -263,6 +263,10 @@
 
   <script>
     (function () {
+      // PWA offline: registra el Service Worker solo si el navegador lo permite (http/https).
+      if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
+        window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {}); });
+      }
       // PWA: en Windows/Android el navegador puede ofrecer instalar la app web.
       // En iOS no hay ese evento: quedan las instrucciones manuales de arriba.
       const btn = document.getElementById('btn-install');

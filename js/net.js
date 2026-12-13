@@ -54,6 +54,10 @@
     isOnline() { return this.state === 'ready' || this.connected; },
     isHost() { return this.role === 'host'; },
 
+    /* Sin red no hay sala: el juego sigue en modo 1 jugador. */
+    offline() { return !navigator.onLine; },
+    offlineMsg() { return 'SIN CONEXIÓN · SOLO MODO 1 JUGADOR'; },
+
     /* Potencia local: cores*10 + RAM*5 + 40 si desktop. Con FPS medido (re-evaluación)
        se suma bonus/penalización. La penalización de red se aplica con el rtt medido. */
     _baseScore(fps) {
