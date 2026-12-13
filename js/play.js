@@ -27,6 +27,7 @@
       this.dialogueText = null;
       this.dialogueT = 0;
       this.bannerT = 150;
+      this.cheatNoticeT = 0;
       if (this.def.dark) {
         const arr = (G.Story.banter && G.Story.banter.dark) || [];
         if (arr.length) this.dialogue(arr[Math.floor(Math.random() * arr.length)], 90);
@@ -57,8 +58,14 @@
       p.maxHp = 3 + (lv >= 4 ? 1 : 0);
       p.hp = p.maxHp;
       // recuperar armas desbloqueadas (segun historia completada)
+      if (G.Save.data.cheat || G.cheatPapota) {
+        G.cheatPapota = true;
+        G.Save.data.hasGuitar = true; G.Save.data.hasBass = true; G.Save.data.hasBeto = true;
+        G.Save.data.finished = true;
+      }
       p.hasGuitar = !!G.Save.data.hasGuitar;
       p.hasBass = !!G.Save.data.hasBass;
+      if (G.cheatPapota) p.papotaTimer = 840;
       p.weapon = G.Save.data.weapon || (p.hasBass ? 2 : (p.hasGuitar ? 1 : 0));
       if (p.luz < 2) p.luz = 2;
       if (!p.hasGuitar && p.weapon === 1) p.weapon = 0;
@@ -109,6 +116,7 @@
       this.beatTutorial = false;
       this.beatTutorialDone = false;
       this.comboTutorialDone = false;
+      this._reaper = null;
       this.hintIndex = 0;
       this.netInit(data);
       G.Audio.playMusic(this.def.music);
@@ -193,6 +201,8 @@
     update() {
       const In = G.Input;
       this.time++;
+      if (this.cheatNoticeT > 0) this.cheatNoticeT--;
+      else if (G.cheatNotice) { this.cheatNoticeT = 240; G.cheatNotice = null; }
       this.syncCharLock();
       this.netTickWatch();
       if (this.online && !this.isHost) { this.updateGuest(); return; }
@@ -326,9 +336,13 @@
       if (p.onGround && !this.beltHint) {
         const bc = Math.floor((p.x + p.w / 2) / TILE), br = Math.floor((p.y + p.h + 2) / TILE);
         const bt = w.at(bc, br);
-        if (bt === '>' || bt === '<') { this.beltHint = true; this.dialogue('LA CINTA CORPORATIVA TE EMPUJA', 110); }
+        if (bt === '>' || bt === '<') { this.beltHint = true; this.dialogue('LA CINTA TE ARRASTRA: CORRÉ Y SALTÁ CON ELLA', 160); }
       }
-      // sugerir Ca7riel frente a enemigos rápidos cuando se juega con Paco
+      // si la cinta te lleva sin que hagas nada, avisa una vez por cinta recorrida
+      if (p.beltT > 55 && !p._beltWarned && this.dialogueT <= 0) {
+        p._beltWarned = true;
+        this.dialogue('¡TE ARRASTRA! CORRÉ HACIA ADELANTE Y SALTÁ', 150);
+      } else if (p.beltT === 0) p._beltWarned = false;
       if (p.ci === 1) {
         const nearFast = this.enemies.some((e) => !e.dead && (e.kind === 'polilla' || e.kind === 'parasito' || e.kind === 'eco') && G.dist(p.x + p.w / 2, p.y + p.h / 2, e.x + e.w / 2, e.y + e.h / 2) < 130);
         this.fastEnemyHintT = nearFast ? (this.fastEnemyHintT || 0) + 1 : 0;
@@ -393,7 +407,7 @@
         const isBass = p.atkWeapon === 2;
         const prDmg = isBass ? (p.atkCharged ? 3 : 2) : 3;
         const prCol = isBass ? (p.atkCharged ? '#ffd34e' : '#7fb8c9') : '#6ef7ff';
-        const prRad = isBass ? (p.atkCharged ? 8 : 6) : 7;
+        const prRad = isBass ? (p.atkCharged ? 4 : 3) : 3.5;
         const prLife = isBass ? 90 : 85;
         this.projectiles.push({ x: sx, y: sy, vx: vx, vy: vy, r: prRad, life: prLife, dmg: prDmg, friendly: true, wave: true, color: prCol, pierce: isBass, dir: p.atkDir, waveT: 0 });
         G.Audio.sfx('orb');
@@ -545,6 +559,9 @@
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         const pr = this.projectiles[i];
         pr.x += pr.vx; pr.y += pr.vy; pr.life--;
+        if (!pr.trail) pr.trail = [];
+        pr.trail.push({ x: pr.x, y: pr.y });
+        if (pr.trail.length > 14) pr.trail.shift();
         if (pr.wave && pr.friendly) {
           pr.waveT = (pr.waveT || 0) + 1;
           const wob = Math.sin(pr.waveT * 0.45) * 1.6;
@@ -1434,7 +1451,7 @@
           const len = Math.hypot(hx, hy) || 1;
           const vx = (hx / len) * 7.5, vy = (hy / len) * 7.5;
           const isBass = p.atkWeapon === 2;
-          proj = { x: p.x + p.w / 2 + (vx > 0 ? 8 : (vx < 0 ? -8 : 0)), y: p.y + p.h / 2 + (vy > 0 ? 8 : (vy < 0 ? -8 : 0)), vx: vx, vy: vy, r: isBass ? (p.atkCharged ? 8 : 6) : 7, life: isBass ? 90 : 85, dmg: isBass ? (p.atkCharged ? 3 : 2) : 3, color: isBass ? (p.atkCharged ? '#ffd34e' : '#7fb8c9') : '#6ef7ff', pierce: isBass, dir: p.atkDir };
+          proj = { x: p.x + p.w / 2 + (vx > 0 ? 8 : (vx < 0 ? -8 : 0)), y: p.y + p.h / 2 + (vy > 0 ? 8 : (vy < 0 ? -8 : 0)), vx: vx, vy: vy, r: isBass ? (p.atkCharged ? 4 : 3) : 3.5, life: isBass ? 90 : 85, dmg: isBass ? (p.atkCharged ? 3 : 2) : 3, color: isBass ? (p.atkCharged ? '#ffd34e' : '#7fb8c9') : '#6ef7ff', pierce: isBass, dir: p.atkDir };
           this.projectiles.push({ x: proj.x, y: proj.y, vx: proj.vx, vy: proj.vy, r: proj.r, life: proj.life, dmg: proj.dmg, friendly: true, wave: true, color: proj.color, pierce: proj.pierce, dir: proj.dir, waveT: 0, remote: true });
           G.Audio.sfx('orb');
         }
@@ -1487,6 +1504,9 @@
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         const pr = this.projectiles[i];
         pr.x += pr.vx; pr.y += pr.vy; pr.life--;
+        if (!pr.trail) pr.trail = [];
+        pr.trail.push({ x: pr.x, y: pr.y });
+        if (pr.trail.length > 14) pr.trail.shift();
         if (pr.wave && pr.friendly) {
           pr.waveT = (pr.waveT || 0) + 1;
           const wob = Math.sin(pr.waveT * 0.45) * 1.6;
@@ -1826,6 +1846,10 @@
       }
 
       this.drawHUD(ctx);
+      if (this.cheatNoticeT > 0) {
+        const on = G.cheatNotice === 'on';
+        G.textShadow(ctx, on ? '¡TRUCO VOYCONELCHOFER ACTIVADO!' : 'TRUCO DESACTIVADO', G.W / 2, G.H / 2, 10, on ? '#ffe08a' : '#9be6a0', 'center', 'rgba(0,0,0,0.8)');
+      }
       if (this.online) this.drawNetHUD(ctx);
       if (this.bannerT > 0 || this.state === 'clear') this.drawBanner(ctx);
       if (this.dialogueT > 0 && this.dialogueText && this.state !== 'clear') this.drawDialogue(ctx);
@@ -1858,6 +1882,7 @@
         ctx.drawImage(f.img, Math.round(p.x + p.w / 2 - f.img.width / 2), Math.round(p.y + p.h - 27));
       }
       ctx.globalAlpha = 1;
+      if (G.cheatPapota) this.drawMiniReaper(ctx, p);
       // resplandor del farol / aura Modo Papota
       if (p.papotaTimer > 0) {
         G.Sprites.glow(ctx, G.Sprites.glowYellow, p.x + p.w / 2, p.y + p.h / 2, 72 + Math.sin(this.time * 0.25) * 10, 0.52);
@@ -1915,6 +1940,101 @@
       }
     },
 
+    drawMiniReaper(ctx, p) {
+      // Parca de cuerpo completo que revolotea como un colibrí cerca de la cabeza.
+      // Sigue con retardo suave (persigue un punto con inercia) y suma un vuelo
+      // en figura de 8, balanceo del cuerpo y aleteo de la túnica.
+      const t = this.time || 0;
+      const side = p.dir < 0 ? -1 : 1;
+      const anchorX = p.x + p.w / 2 + side * 22;
+      const anchorY = p.y - 26;
+      if (!this._reaper) this._reaper = { x: anchorX, y: anchorY, vx: 0, vy: 0, lean: 0 };
+      const r = this._reaper;
+      // persecución con resorte: llega rápido pero nunca de golpe
+      r.vx += (anchorX - r.x) * 0.028;
+      r.vy += (anchorY - r.y) * 0.028;
+      r.vx *= 0.82; r.vy *= 0.82;
+      r.x += r.vx; r.y += r.vy;
+      // si el jugador reaparece lejos, se pega sin arrastrarse por el mapa
+      if (Math.abs(r.x - anchorX) > 120 || Math.abs(r.y - anchorY) > 120) { r.x = anchorX; r.y = anchorY; r.vx = 0; r.vy = 0; }
+      const orbitX = Math.sin(t * 0.11) * 4;
+      const orbitY = Math.sin(t * 0.23) * 2.5 + Math.sin(t * 0.47) * 1.2;
+      const flap = Math.sin(t * 0.9);
+      const leanT = G.clamp(((r.vx * 0.6) + (side * 2)) / 14, -0.28, 0.28);
+      r.lean += (leanT - r.lean) * 0.12;
+      const cx = Math.round(r.x + orbitX);
+      const cy = Math.round(r.y + orbitY);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(0.75, 0.75); // 25% más pequeña
+      ctx.rotate(r.lean);
+      ctx.globalAlpha = 0.16;
+      ctx.fillStyle = '#b8a0ff';
+      ctx.beginPath(); ctx.arc(0, 10, 13, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      // túnica de cuerpo completo: falda larga que se abre y ondula al volar
+      const hemL = 2 + flap * 1.6;
+      const hemR = 2 - flap * 1.6;
+      ctx.fillStyle = '#241832';
+      ctx.beginPath();
+      ctx.moveTo(-6, -2);
+      ctx.lineTo(6, -2);
+      ctx.lineTo(8, 14 + hemR);
+      ctx.lineTo(5, 17);
+      ctx.lineTo(3, 15 + hemR * 0.5);
+      ctx.lineTo(0, 18 + hemL * 0.5);
+      ctx.lineTo(-3, 15 - hemR * 0.5);
+      ctx.lineTo(-5, 17);
+      ctx.lineTo(-8, 14 - hemL);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#3a2650';
+      ctx.fillRect(-1, 0, 2, 14);
+      // brazos huesudos en mangas, aleteando con el vuelo
+      const armSwing = Math.sin(t * 0.9 + 0.6) * 2;
+      ctx.strokeStyle = '#f4f0e6'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-5, 1); ctx.lineTo(-9, 6 + armSwing);
+      ctx.moveTo(5, 1); ctx.lineTo(9, 6 - armSwing);
+      ctx.stroke();
+      // pies huesudos asomando bajo la túnica
+      ctx.fillStyle = '#f4f0e6';
+      ctx.fillRect(-4, 16 + hemL * 0.5, 3, 2);
+      ctx.fillRect(2, 15 + hemR * 0.5, 3, 2);
+      // capucha y calavera
+      ctx.fillStyle = '#332350';
+      ctx.beginPath(); ctx.arc(0, -6, 8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#f4f0e6';
+      ctx.beginPath(); ctx.arc(0, -5, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillRect(-4, -2, 8, 4);
+      const lookX = side;
+      ctx.fillStyle = '#17102a';
+      ctx.fillRect(-4 + lookX, -6, 2, 3);
+      ctx.fillRect(1 + lookX, -6, 2, 3);
+      ctx.fillRect(-1, -2, 2, 1);
+      ctx.fillStyle = '#ff4d6d';
+      ctx.fillRect(-4 + lookX, -6, 1, 1);
+      ctx.fillRect(1 + lookX, -6, 1, 1);
+      // guadaña chiquita en la mano delantera, con balanceo
+      const handX = side * 9;
+      const handY = 5 + armSwing * (side > 0 ? 1 : -1);
+      const tilt = Math.sin(t * 0.5) * 1.5;
+      ctx.strokeStyle = '#8a6a4a'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(handX - side * tilt, handY + 9); ctx.lineTo(handX + side * tilt, handY - 10); ctx.stroke();
+      ctx.strokeStyle = '#cfd6e4'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (side > 0) ctx.arc(handX + 3, handY - 10, 7, Math.PI * 1.1, Math.PI * 0.1, false);
+      else ctx.arc(handX - 3, handY - 10, 7, Math.PI * 1.9, Math.PI * 0.9, false);
+      ctx.stroke();
+      // mechones de túnica que quedan atrás al volar
+      ctx.fillStyle = '#241832';
+      ctx.beginPath();
+      ctx.moveTo(-side * 5, -1);
+      ctx.lineTo(-side * 11, 3 + flap * 1.5);
+      ctx.lineTo(-side * 6, 6);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    },
+
     drawEnemy(ctx, e) {
       if (e.dead) return;
       let sp, idx = 0;
@@ -1953,12 +2073,76 @@
         ctx.restore();
         return;
       } else if (e.kind === 'parasito') {
+        // murciélago vampiro: aletea al volar; cuando escapa (naranja), aletea más rápido
         ctx.save();
-        ctx.fillStyle = e.fleeing > 0 ? '#ff8a4c' : '#8a76c4';
-        ctx.beginPath(); ctx.arc(e.x + e.w/2, e.y + e.h/2, e.w/2, 0, Math.PI*2); ctx.fill();
-        ctx.fillStyle = '#1a1126';
-        ctx.fillRect(Math.round(e.x + 2), Math.round(e.y + 3), 2, 2);
-        ctx.fillRect(Math.round(e.x + e.w - 4), Math.round(e.y + 3), 2, 2);
+        const cxp = e.x + e.w / 2, cyp = e.y + e.h / 2;
+        const flapSpeed = e.fleeing > 0 ? 5 : 11;
+        const flap = Math.sin(e.t / flapSpeed * Math.PI) * 3;
+        const flee = e.fleeing > 0;
+        const wingTipX = e.w / 2 + 9, wingTipY = -2 - flap;
+        const wingCol = flee ? '#5c2e12' : '#241832';
+        const wingCol2 = flee ? '#8a4c20' : '#3a2650';
+        const bodyCol = flee ? '#ff8a4c' : '#332350';
+        const bodyCol2 = flee ? '#ffb37a' : '#4a3566';
+        for (let s = -1; s <= 1; s += 2) {
+          const tipX = cxp + s * wingTipX, tipY = cyp + wingTipY;
+          ctx.fillStyle = wingCol;
+          ctx.beginPath();
+          ctx.moveTo(cxp + s * 3, cyp - 2);
+          ctx.lineTo(tipX, tipY);
+          ctx.lineTo(cxp + s * (wingTipX - 2), cyp + 4 + (flap < 0 ? 1 : 0));
+          ctx.lineTo(cxp + s * (wingTipX - 5), cyp + 2);
+          ctx.lineTo(cxp + s * (wingTipX - 7), cyp + 5 + (flap < 0 ? 1 : 0));
+          ctx.lineTo(cxp + s * 5, cyp + 3);
+          ctx.lineTo(cxp + s * 4, cyp + 5);
+          ctx.closePath(); ctx.fill();
+          ctx.fillStyle = wingCol2;
+          ctx.beginPath();
+          ctx.moveTo(cxp + s * 3, cyp - 1);
+          ctx.lineTo(tipX, tipY + 1);
+          ctx.lineTo(cxp + s * (wingTipX - 3), cyp + 3 + (flap < 0 ? 1 : 0));
+          ctx.lineTo(cxp + s * (wingTipX - 6), cyp + 1);
+          ctx.lineTo(cxp + s * 5, cyp);
+          ctx.closePath(); ctx.fill();
+          ctx.strokeStyle = '#120b20'; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.moveTo(cxp + s * 4, cyp); ctx.lineTo(tipX, tipY); ctx.stroke();
+        }
+        // patitas colgando
+        ctx.fillStyle = '#120b20';
+        ctx.fillRect(Math.round(cxp - 4), Math.round(cyp + 5), 2, 3);
+        ctx.fillRect(Math.round(cxp + 2), Math.round(cyp + 5), 2, 3);
+        // cuerpo y cabeza (los ojos van en la dirección de vuelo)
+        const hx = cxp + (e.dir || 1) * 1;
+        ctx.fillStyle = bodyCol;
+        ctx.beginPath(); ctx.arc(cxp, cyp, e.w / 2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = bodyCol2;
+        ctx.beginPath(); ctx.arc(cxp, cyp + 1, e.w / 2 - 2, 0, Math.PI * 2); ctx.fill();
+        // orejas puntiagudas
+        ctx.fillStyle = bodyCol;
+        ctx.beginPath();
+        ctx.moveTo(hx - 5, cyp - 3); ctx.lineTo(hx - 4, cyp - 8); ctx.lineTo(hx - 1, cyp - 4);
+        ctx.closePath(); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(hx + 5, cyp - 3); ctx.lineTo(hx + 4, cyp - 8); ctx.lineTo(hx + 1, cyp - 4);
+        ctx.closePath(); ctx.fill();
+        // hocico oscuro
+        ctx.fillStyle = '#120b20';
+        ctx.fillRect(Math.round(hx - 2), Math.round(cyp + 1), 5, 2);
+        // ojos rojos
+        ctx.fillStyle = '#ff3040';
+        ctx.fillRect(Math.round(hx - 4), Math.round(cyp - 2), 2, 2);
+        ctx.fillRect(Math.round(hx + 2), Math.round(cyp - 2), 2, 2);
+        ctx.fillStyle = '#ffd9d9';
+        ctx.fillRect(Math.round(hx - 4), Math.round(cyp - 2), 1, 1);
+        ctx.fillRect(Math.round(hx + 2), Math.round(cyp - 2), 1, 1);
+        // colmillos blancos
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(Math.round(hx - 2), Math.round(cyp + 3), 2, 2);
+        ctx.fillRect(Math.round(hx + 1), Math.round(cyp + 3), 2, 2);
+        // gota de sangre bajo un colmillo
+        ctx.fillStyle = '#c41e30';
+        ctx.fillRect(Math.round(hx + 1), Math.round(cyp + 5), 1, 2);
+        if (e.flash > 0) { ctx.globalAlpha = e.flash / 8; ctx.fillStyle = '#ffffff'; ctx.fillRect(e.x - 3, e.y - 3, e.w + 6, e.h + 6); ctx.globalAlpha = 1; }
         ctx.restore();
         return;
       } else if (e.kind === 'maniqui') {
@@ -2144,23 +2328,34 @@
       this.projectiles.forEach((pr) => {
         const g = pr.color === '#ffcf6a' || pr.friendly ? G.Sprites.glowYellow : G.Sprites.glowPurple;
         G.Sprites.glow(ctx, g, pr.x, pr.y, pr.r * 7, 0.6);
-        // estela en la dirección del movimiento
+        // estela: guarda las posiciones pasadas y dibuja un rastro que se apaga atrás
         if (pr.friendly) {
-          ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = 0.45;
-          ctx.strokeStyle = pr.color;
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.moveTo(Math.round(pr.x - pr.vx * 3), Math.round(pr.y - pr.vy * 3));
-          ctx.lineTo(Math.round(pr.x), Math.round(pr.y));
-          ctx.stroke();
-          ctx.restore();
+          const vrT = Math.max(1.5, pr.r * 0.75);
+          const tr = pr.trail || [];
+          const n = tr.length;
+          if (n > 1) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            for (let i = 1; i < n; i++) {
+              const f = i / n;
+              ctx.globalAlpha = f * 0.55;
+              ctx.strokeStyle = pr.color;
+              ctx.lineWidth = Math.max(1, vrT * 1.6 * f);
+              ctx.beginPath();
+              ctx.moveTo(Math.round(tr[i - 1].x), Math.round(tr[i - 1].y));
+              ctx.lineTo(Math.round(tr[i].x), Math.round(tr[i].y));
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
         }
         ctx.fillStyle = pr.color;
-        ctx.beginPath(); ctx.arc(Math.round(pr.x), Math.round(pr.y), pr.r, 0, Math.PI * 2); ctx.fill();
+        const vr = Math.max(1.5, pr.r * 0.75); // círculo visible un poco más grande; el radio sigue igual para no cambiar los golpes
+        ctx.beginPath(); ctx.arc(Math.round(pr.x), Math.round(pr.y), vr, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#fff';
-        ctx.beginPath(); ctx.arc(Math.round(pr.x), Math.round(pr.y), 2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(Math.round(pr.x), Math.round(pr.y), Math.max(1, vr * 0.35), 0, Math.PI * 2); ctx.fill();
       });
     },
 
@@ -2190,8 +2385,9 @@
       G.textShadow(ctx, String(p.luz).padStart(2, '0'), 22, 25, 9, '#ffe9a0');
       // barra de MODO PAPOTA (0..100 o cuenta regresiva activa)
       const px = 54, py = 27, pw = 64, ph = 6;
+      const cheatPapota = !!G.cheatPapota;
       const activePap = p.papotaTimer > 0;
-      const pctPap = activePap ? (p.papotaTimer / 840) : Math.min(1, (p.papota || 0) / 100);
+      const pctPap = cheatPapota ? 1 : (activePap ? (p.papotaTimer / 840) : Math.min(1, (p.papota || 0) / 100));
       ctx.fillStyle = 'rgba(12,8,24,0.82)';
       ctx.fillRect(px - 1, py - 1, pw + 2, ph + 2);
       ctx.fillStyle = '#241a38';
@@ -2200,7 +2396,9 @@
         ctx.fillStyle = activePap ? ((this.time % 40 < 20) ? '#ff4d8d' : '#ffe08a') : (p.papota >= 100 ? '#ffe08a' : '#ff8a4c');
         ctx.fillRect(px, py, Math.round(pw * pctPap), ph);
       }
-      if (activePap) {
+      if (cheatPapota) {
+        G.textShadow(ctx, 'PAPOTA INFINITA!', px + pw + 6, 26, 7, (this.time % 40 < 20) ? '#ffe08a' : '#ff4d8d');
+      } else if (activePap) {
         const leftHits = 3 - (p.papotaHits || 0);
         G.textShadow(ctx, 'MODO PAPOTA! ' + leftHits + '/3', px + pw + 6, 26, 7, (this.time % 40 < 20) ? '#ffe08a' : '#ff4d8d');
       } else if (p.papota >= 100 && (this.time % 180 < 140)) {

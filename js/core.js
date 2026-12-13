@@ -47,6 +47,70 @@
   window.addEventListener('keyup', (e) => { down.delete(e.code); });
   window.addEventListener('blur', () => { down.clear(); vdown.clear(); });
 
+  /* Truco: teclear voyconelchofer en el menu o durante una partida (sin input).
+     La primera vez lo activa; la segunda lo desactiva. Desbloquea todo,
+     Modo Papota siempre activo y municion infinita. No da inmortalidad. */
+  const CHEAT_WORD = 'voyconelchofer';
+  let cheatBuf = '';
+  function toggleCheat() {
+    if (G.cheatPapota) deactivateCheat();
+    else activateCheat();
+  }
+  function deactivateCheat() {
+    G.cheatPapota = false;
+    const d = G.Save.data;
+    d.cheat = false;
+    G.Save.write();
+    // el jugador en pantalla pierde Papota permanente: la barra vuelve a contar lo que resta
+    const sc = G.game && G.game.cur;
+    if (sc && sc.player) {
+      sc.player.papotaTimer = 0;
+      sc.player.papotaHits = 0;
+      sc._reaper = null;
+    }
+    G.cheatNotice = 'off';
+    const title = G.game && G.game.scenes && G.game.scenes.title;
+    if (title) { title.cheatT = 240; title._cheatShown = false; }
+    if (G.Audio && G.Audio.sfx) G.Audio.sfx('back');
+  }
+  function activateCheat() {
+    G.cheatPapota = true;
+    const d = G.Save.data;
+    d.cheat = true;
+    d.finished = true;
+    d.hasGuitar = true;
+    d.hasBass = true;
+    d.hasBeto = true;
+    if (G.Levels && G.Levels.count) d.level = Math.max(d.level || 0, G.Levels.count - 1);
+    if (!d.weapon) d.weapon = 1;
+    G.Save.write();
+    // si ya hay un jugador en pantalla (tambien durante una partida), Papota
+    // arranca en el acto, las armas quedan al instante y la parca acompana
+    const sc = G.game && G.game.cur;
+    if (sc && sc.player) {
+      const pl = sc.player;
+      pl.papotaTimer = 840;
+      pl.luz = Math.max(pl.luz || 0, 2);
+      pl.hasGuitar = true;
+      pl.hasBass = true;
+      if (!pl.weapon) pl.weapon = 1;
+      if (sc.partner) { sc.partner.hasGuitar = true; sc.partner.hasBass = true; }
+      sc._reaper = null; // la parca nace pegada a la cabeza, sin arrastrarse
+    }
+    G.cheatNotice = 'on';
+    const title = G.game && G.game.scenes && G.game.scenes.title;
+    if (title) { title.cheatT = 240; title._cheatShown = true; }
+    if (G.Audio && G.Audio.sfx) G.Audio.sfx('unlock');
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+    const t = e.target;
+    if (t && (t.id === 'netcode' || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+    if (!e.key || e.key.length !== 1) return;
+    cheatBuf = (cheatBuf + e.key.toLowerCase()).slice(-CHEAT_WORD.length);
+    if (cheatBuf === CHEAT_WORD) { cheatBuf = ''; toggleCheat(); }
+  });
+
   G.Input = {
     held(a) {
       if (vdown.has(a)) return true;
@@ -65,7 +129,7 @@
 
   /* ---------------- Guardado ---------------- */
   const KEY = 'lumen-save-v1';
-  const DEFAULTS = { level: 0, best: 0, totalLuz: 0, finished: false, hasBeto: false, hasGuitar: false, hasBass: false, weapon: 0, vinilos: {}, records: {}, settings: { music: 0.55, sfx: 0.8, muted: false } };
+  const DEFAULTS = { level: 0, best: 0, totalLuz: 0, finished: false, hasBeto: false, hasGuitar: false, hasBass: false, weapon: 0, cheat: false, vinilos: {}, records: {}, settings: { music: 0.55, sfx: 0.8, muted: false } };
   const clone = (o) => JSON.parse(JSON.stringify(o));
   G.Save = {
     data: clone(DEFAULTS),

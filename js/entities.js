@@ -143,6 +143,7 @@
     this.iframes = 0; this.hurtTimer = 0; this.dead = false; this.deadT = 0;
     this.luz = 0; this.dashUsed = 0;
     this.stepT = 0;
+    this.beltDir = 0; this.beltT = 0; this.beltExitT = 0;
   }
   Player.prototype.attackBox = function () {
     const r = this.cfg.reach;
@@ -159,6 +160,8 @@
   Player.prototype.update = function (world, fx) {
     const In = G.Input;
     this.animT++;
+    // truco: Papota siempre activa (se repone si un snapshot online la apagó)
+    if (G.cheatPapota && this.papotaTimer <= 0) this.papotaTimer = 840;
     if (this.attackTimer > 0) this.attackTimer--;
     if (this.attackCd > 0) this.attackCd--;
     if (this.comboTimer > 0) { this.comboTimer--; if (this.comboTimer === 0) this.comboCount = 0; }
@@ -167,7 +170,8 @@
     if (this.hurtTimer > 0) this.hurtTimer--;
     if (this.swapCd > 0) this.swapCd--;
     if (this.papotaTimer > 0) {
-      this.papotaTimer--;
+      // truco voyconelchofer: Papota nunca se apaga (sin inmortalidad: el golpe 3 igual resta vida)
+      if (!G.cheatPapota) this.papotaTimer--;
       if (this.papotaTimer === 0) this.papotaHits = 0;
       if (this.papotaTimer % 2 === 0) {
         const ncol = (this.papotaTimer % 4 === 0) ? '#ffe08a' : '#ff4d8d';
@@ -231,17 +235,45 @@
       const airMul = this.onGround ? 1 : (this.cfg.airAccel || 0.45);
       const accel = this.cfg.accel * airMul * speedMul;
       const maxRun = this.cfg.run * speedMul;
-      if (right) { this.vx = Math.min(this.vx + accel, maxRun); this.dir = 1; }
-      else if (left) { this.vx = Math.max(this.vx - accel, -maxRun); this.dir = -1; }
-      else this.vx = G.approach(this.vx, 0, this.onGround ? (zd.slippery ? 0.06 : 0.55) : 0.12);
+      if (right) {
+        // el impulso de la cinta no se corta al instante: se conserva y baja de a poco
+        this.vx = this.vx >= maxRun ? Math.max(maxRun, this.vx - 0.05) : Math.min(this.vx + accel, maxRun);
+        this.dir = 1;
+      }
+      else if (left) {
+        this.vx = this.vx <= -maxRun ? Math.min(-maxRun, this.vx + 0.05) : Math.max(this.vx - accel, -maxRun);
+        this.dir = -1;
+      }
+      else this.vx = G.approach(this.vx, 0, this.beltExitT > 0 ? 0.06 : (this.onGround ? (zd.slippery ? 0.06 : 0.55) : 0.12));
     }
-    // zona V: cintas transportadoras que empujan al jugador
-    if (this.onGround) {
-      const bc = Math.floor((this.x + this.w / 2) / TILE);
+    // cintas transportadoras: empujan con fuerza y se aceleran si te quedás parado.
+    // Si corrés con la cinta, el impulso se suma y saltar te lleva más lejos.
+    // Si vas en contra, la cinta igual te frena y te arrastra.
+    this.beltDir = 0;
+    if (this.onGround && this.dashTimer <= 0) {
       const br = Math.floor((this.y + this.h + 2) / TILE);
-      const bt = world.at(bc, br);
-      if (bt === '>' && this.vx < 1.6) this.vx = Math.min(1.6, this.vx + 0.15);
-      else if (bt === '<' && this.vx > -1.6) this.vx = Math.max(-1.6, this.vx - 0.15);
+      const cols = [Math.floor((this.x + 1) / TILE), Math.floor((this.x + this.w - 1) / TILE), Math.floor((this.x + this.w / 2) / TILE)];
+      for (let i = 0; i < cols.length; i++) {
+        const bt = world.at(cols[i], br);
+        if (bt === '>') this.beltDir = 1;
+        else if (bt === '<') this.beltDir = -1;
+      }
+    }
+    if (this.beltDir !== 0) {
+      this.beltT++;
+      this.beltExitT = 48;
+      const ramp = Math.min(2.2, this.beltT * 0.03);
+      const beltV = this.beltDir * (2.3 + ramp);
+      const inputDir = right ? 1 : (left ? -1 : 0);
+      const against = inputDir === -this.beltDir;
+      let desired = inputDir * this.cfg.run * speedMul + beltV * (against ? 0.55 : 1);
+      const cap = this.cfg.run * speedMul + 3.2;
+      desired = G.clamp(desired, -cap, cap);
+      this.vx = G.approach(this.vx, desired, 0.5);
+      if (this.beltT % 8 === 0) fx.burst(this.x + this.w / 2 - this.beltDir * 7, this.y + this.h - 2, 1, '#ffe9a8', 0.5, { grav: 0 });
+    } else {
+      this.beltT = 0;
+      if (this.beltExitT > 0) this.beltExitT--;
     }
 
     // zona II: corriente de aire que empuja hacia atrás en el aire
@@ -317,7 +349,10 @@
       this.atkWeapon = atkWeapon;
       this.atkCharged = false;
       if (atkWeapon === 2) {
-        if (this.luz > 0) {
+        if (G.cheatPapota) {
+          // munición infinita: disparo cargado siempre, sin gastar luz
+          this.atkCharged = true;
+        } else if (this.luz > 0) {
           this.luz = Math.max(0, this.luz - 1);
           this.atkCharged = true;
         } else {
@@ -376,6 +411,7 @@
       const sc = (G.game && G.game.cur && G.game.cur.spawnPoint) ? G.game.cur.spawnPoint : null;
       if (sc) { this.x = sc.x; this.y = sc.y; }
       this.vx = 0; this.vy = 0;
+      this.beltDir = 0; this.beltT = 0; this.beltExitT = 0;
     } else {
       G.Audio.sfx('hurt');
     }
@@ -429,6 +465,7 @@
     this.baseY = this.y;
     this.state = (this.kind === 'plomo') ? 'walk' : 'idle'; this.stateT = 0; this.phase = 1;
     this.shield = null; this.shieldT = 0; this.stunT = 0;
+    this.beltDir = 0;
     this.chargeCd = (this.kind === 'plomo') ? 120 : 0;
     this.shootCd = (this.kind === 'sintonizador' || this.kind === 'amplificador') ? 120 : (60 + Math.random() * 60);
     this.fleeing = 0;
@@ -469,9 +506,22 @@
     if (this.noContactT > 0) this.noContactT--;
     const px = player.x + player.w / 2, py = player.y + player.h / 2;
     const cx = this.x + this.w / 2, cy = this.y + this.h / 2;
+    // cinta bajo los pies (la lee cualquier enemigo terrestre)
+    this.beltDir = 0;
+    if (this.onGround) {
+      const br2 = Math.floor((this.y + this.h + 2) / TILE);
+      const cc = [Math.floor((this.x + 1) / TILE), Math.floor((this.x + this.w - 1) / TILE), Math.floor(cx / TILE)];
+      for (let i = 0; i < cc.length; i++) {
+        const t2 = world.at(cc[i], br2);
+        if (t2 === '>') this.beltDir = 1;
+        else if (t2 === '<') this.beltDir = -1;
+      }
+    }
 
     if (this.kind === 'cenizo') {
       this.vx = this.dir * 0.55;
+      // sobre la cinta, el enemigo se desliza con ella
+      if (this.onGround && this.beltDir !== 0) this.vx = this.beltDir * 2.0;
       if (this.onGround) this.vy = 0.1; else this.vy = Math.min(this.vy + 0.58, 9);
       Phys.step(this, world);
       if (this.hitWall) this.dir *= -1;

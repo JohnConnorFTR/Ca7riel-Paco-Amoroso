@@ -74,6 +74,11 @@
     update() {
       this.t++;
       this.sel = navMenu(this.items.length, this.sel);
+      if (this.cheatT > 0) this.cheatT--;
+      if (G.cheatPapota && !this._cheatShown) {
+        this._cheatShown = true;
+        this.cheatT = 240;
+      } else if (!G.cheatPapota) this._cheatShown = false;
       if (this.offlineT > 0) this.offlineT--;
       if (G.Input.pressed('confirm')) {
         G.Audio.sfx('confirm');
@@ -116,7 +121,8 @@
       G.textShadow(ctx, 'M O D O   P A P O T A', G.W / 2, 74, 12, '#8fd0ff', 'center', '#12183a');
 
               drawMenu(ctx, this.items, this.sel, 70, 123, 17, 10);
-      if (this.offlineT > 0) G.textShadow(ctx, 'SIN CONEXIÓN · SOLO MODO 1 JUGADOR', G.W / 2, 230, 10, '#ff9a8a', 'center', 'rgba(0,0,0,0.8)');
+      if (this.cheatT > 0) G.textShadow(ctx, G.cheatNotice === 'off' ? 'TRUCO DESACTIVADO' : '¡TRUCO VOYCONELCHOFER ACTIVADO!', G.W / 2, 230, 10, G.cheatNotice === 'off' ? '#9be6a0' : '#ffe08a', 'center', 'rgba(0,0,0,0.8)');
+      else if (this.offlineT > 0) G.textShadow(ctx, 'SIN CONEXIÓN · SOLO MODO 1 JUGADOR', G.W / 2, 230, 10, '#ff9a8a', 'center', 'rgba(0,0,0,0.8)');
       const total = (G.Save.data.totalLuz || 0);
       G.text(ctx, 'AURA TOTAL  ' + total, 14, 20, 8, total > 0 ? '#ffe08a' : '#6f6688');
       if (G.Save.data.finished) G.text(ctx, 'CAMPAÑA COMPLETADA', G.W - 14, 20, 8, '#9be6a0', 'right');

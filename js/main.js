@@ -3,6 +3,7 @@
   const G = window.G;
 
   G.Save.load();
+  G.cheatPapota = !!G.Save.data.cheat;
   G.Sprites.init();
 
   const canvas = document.getElementById('game');
