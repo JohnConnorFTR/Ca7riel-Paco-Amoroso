@@ -152,6 +152,49 @@
       }
       b.set(x + 1, b.gy - 1, 'L');
     },
+    gauntlet(b, x, w, o) {
+      // tramo cargado: enemigos variados y plataformas para esquivarlos o pegarles de arriba
+      b.ground(x, x + w - 1);
+      const types = (o && o.types) || ['1'];
+      const step = Math.max(3, Math.floor((w - 4) / types.length));
+      types.forEach((t, i) => {
+        const c = x + 2 + i * step;
+        if (t === '2' || t === '5') b.set(c, b.gy - 5, t);
+        else if (t === '3' || t === '7') b.set(c, b.gy - 4, t);
+        else b.set(c, b.gy - 1, t);
+      });
+      b.plat(x + 3, b.gy - 3, 4);
+      b.plat(x + w - 8, b.gy - 4, 5);
+      b.set(x + 4, b.gy - 4, 'o');
+      b.set(x + w - 6, b.gy - 5, 'o');
+    },
+    arenaFinal(b, x, w, o) {
+      // arena grande del jefe final: suelo ancho, plataformas para correr y subir, corazones
+      // el 'L' de la entrada es el último checkpoint: marca el límite izquierdo del jefe final
+      b.ground(x, x + w - 1);
+      const bossCh = (o && o.boss) || 'A';
+      b.arenaMinX = (x + 1) * 16;
+      b.set(x + 1, b.gy - 1, 'L');
+      // escalera de plataformas a la izquierda (se llega con doble salto / impulso)
+      b.plat(x + 3, b.gy - 2, 4);
+      b.plat(x + 8, b.gy - 4, 5);
+      b.plat(x + 14, b.gy - 6, 5);
+      // plataforma alta central
+      b.plat(x + Math.floor(w / 2) - 4, b.gy - 7, 8);
+      // escalera de descenso a la derecha
+      b.plat(x + w - 19, b.gy - 6, 5);
+      b.plat(x + w - 13, b.gy - 4, 5);
+      b.plat(x + w - 8, b.gy - 2, 4);
+      // motas en las plataformas
+      b.set(x + 4, b.gy - 3, 'o'); b.set(x + 10, b.gy - 5, 'o');
+      b.set(x + Math.floor(w / 2) - 3, b.gy - 8, 'o'); b.set(x + Math.floor(w / 2) + 2, b.gy - 8, 'o');
+      b.set(x + w - 17, b.gy - 7, 'o'); b.set(x + w - 11, b.gy - 5, 'o');
+      // corazones de ayuda en el suelo
+      b.set(x + 6, b.gy - 2, 'h');
+      b.set(x + w - 7, b.gy - 2, 'h');
+      // el jefe entra por la derecha
+      b.set(x + w - 10, b.gy - 1, bossCh);
+    },
     exit(b, x, w) {
       b.ground(x, x + w - 1);
       b.set(x + Math.floor(w / 2), b.gy - 1, 'E');
@@ -174,7 +217,34 @@
     },
     gateG(b, x, w) { SEG.gate(b, x, w, 'G'); },
     gateY(b, x, w) { SEG.gate(b, x, w, 'Y'); },
-    mirror(b, x, w, o) {
+    arenaFreq(b, x, w, o) {
+      const gy = b.gy;
+      const mid = x + Math.floor(w / 2);
+      const gateCh = (o && o.gate) || 'G';
+      const first = gateCh === 'G' ? 'f' : 'F';
+      const second = first === 'f' ? 'F' : 'f';
+      const rows = [gy - 3, gy - 4, gy - 3, gy - 4];
+      const chars = [first, second, first, second];
+      b.fill(x, gy - 9, x + w - 1, gy - 9, '#');
+      b.ground(x, x + 3);
+      b.ground(x + w - 4, x + w - 1);
+      b.fill(mid - 1, gy - 7, mid + 1, gy - 1, gateCh);
+      for (let i = 0; i < 4; i++) {
+        const px = x + 4 + i * 6;
+        for (let j = 0; j < 4; j++) b.set(px + j, rows[i], chars[i]);
+      }
+      b.set(x + 5, gy - 6, '2');
+      b.set(x + w - 6, gy - 6, '2');
+      b.set(x + 9, gy - 5, '7');
+      b.set(x + Math.floor(w / 2) - 5, gy - 1, '1');
+      b.set(x + Math.floor(w / 2) + 5, gy - 1, '9');
+      b.set(x + 2, gy - 1, 'o');
+      b.set(x + w - 3, gy - 1, 'o');
+      if (o && o.vinilo) {
+        b.set(mid + 2, gy - 5, 'V');
+        b.plat(mid + 1, gy - 3, 3);
+      }
+    },    mirror(b, x, w, o) {
       // sin suelo: hay que usar el espejo para abrir la puerta
       const cx = x + Math.floor(w / 2);
       b.fill(cx, b.gy - 3, cx, b.gy - 1, 'M');
@@ -268,30 +338,30 @@
     },
     {
       name: 'FRECUENCIA MUERTA', zone: 'Zona VI', theme: 'ruins', music: 'ruins', dark: true,
-      segs: [['start', 10], ['path', 12], ['foes', 12, { types: ['4', '5'] }], ['gap', 4], ['platforms', 12],
-        ['foes', 12, { types: ['5', '6', '4'] }], ['farol', 6], ['spikes', 12], ['tower', 12, { vinilo: true }],
-        ['foes', 14, { types: ['4', '5', '6', '4'] }], ['pit', 8], ['heart', 8],
-        ['foes', 12, { types: ['6', '5'] }], ['platforms', 12], ['gap', 4], ['exit', 10]]
+      segs: [['start', 10], ['path', 12], ['foes', 12, { types: ['4', '4'] }], ['gap', 4], ['platforms', 12],
+        ['foes', 12, { types: ['4', '6', '4'] }], ['farol', 6], ['spikes', 12], ['tower', 12, { vinilo: true }],
+        ['foes', 14, { types: ['4', '6', '6', '4'] }], ['pit', 8], ['heart', 8],
+        ['foes', 12, { types: ['6', '4'] }], ['platforms', 12], ['gap', 4], ['exit', 10]]
     },
     {
       name: 'DISTRITO DISTORSIÓN', zone: 'Zona VII', theme: 'corpo', music: 'core', wind: -0.03,
       segs: [['start', 10], ['path', 12], ['conveyor', 12, { dir: 1 }], ['spikes', 12],
-        ['gap', 3], ['tower', 12, { vinilo: true }], ['parlantes', 10], ['foes', 12, { types: ['4', '6', '5'] }],
+        ['gap', 3], ['tower', 12, { vinilo: true }], ['parlantes', 10], ['foes', 12, { types: ['4', '6', '4'] }],
         ['path', 12], ['conveyor', 8, { dir: 1 }], ['pit', 3], ['heart', 8],
-        ['foes', 10, { types: ['5', '4'] }], ['platforms', 12], ['gap', 3], ['exit', 10]]
+        ['foes', 10, { types: ['4', '4'] }], ['platforms', 12], ['gap', 3], ['exit', 10]]
     },
     {
       name: 'EL GARAGE', zone: 'Zona VIII', theme: 'forest', music: 'forest', boss: true, bossName: 'CHAD-GPT',
       segs: [['start', 10], ['path', 12], ['foes', 12, { types: ['1', '2', '3'] }], ['gap', 4],
-        ['platforms', 12], ['foes', 12, { types: ['4', '5', '6'] }], ['farol', 6], ['spikes', 14], ['tower', 12, { vinilo: true }],
-        ['foes', 14, { types: ['4', '5', '6', '4'] }], ['pit', 8], ['heart', 8],
-        ['foes', 12, { types: ['5', '4', '6'] }], ['platforms', 12], ['gap', 4], ['arena', 28, { boss: 'C' }]]
+        ['platforms', 12], ['foes', 12, { types: ['4', '6', '6'] }], ['farol', 6], ['spikes', 14], ['tower', 12, { vinilo: true }],
+        ['foes', 14, { types: ['4', '6', '6', '4'] }], ['pit', 8], ['heart', 8],
+        ['foes', 12, { types: ['4', '4', '6'] }], ['platforms', 12], ['gap', 4], ['arena', 28, { boss: 'C' }]]
     },
     {
       name: 'EL SILENCIO', zone: 'Zona IX', theme: 'ruins', music: 'ruins', dark: true,
       segs: [['start', 10], ['path', 12], ['foes', 12, { types: ['7', '7', '4'] }], ['gap', 4], ['platforms', 12],
-        ['foes', 12, { types: ['7', '5', '6'] }], ['farol', 6], ['spikes', 12], ['tower', 12, { vinilo: true }],
-        ['foes', 14, { types: ['7', '4', '5', '6'] }], ['pit', 8], ['heart', 8],
+        ['foes', 12, { types: ['7', '6', '6'] }], ['farol', 6], ['spikes', 12], ['tower', 12, { vinilo: true }],
+        ['foes', 14, { types: ['7', '4', '6', '6'] }], ['pit', 8], ['heart', 8],
         ['foes', 12, { types: ['7', '6', '4'] }], ['platforms', 12], ['gap', 4], ['exit', 10]]
     },
     {
@@ -327,7 +397,7 @@
     },
     {
       name: 'PUERTAS DE FRECUENCIA', zone: 'Zona XV', theme: 'corpo', music: 'core',
-      segs: [['start', 10], ['gateG', 8], ['path', 6], ['foes', 10, { types: ['8', '9'] }], ['gateY', 8], ['path', 6, { vinilo: true }], ['gateG', 8], ['path', 6], ['spikes', 10], ['exit', 10]]
+      segs: [['start', 10], ['foes', 12, { types: ['8', '1'] }], ['arenaFreq', 30, { gate: 'G' }], ['farol', 6], ['foes', 12, { types: ['9', '8'] }], ['arenaFreq', 30, { gate: 'Y', vinilo: true }], ['heart', 8], ['spikes', 10], ['exit', 10]]
     },
     {
       name: 'ESPEJOS DE SONIDO', zone: 'Zona XVI', theme: 'ruins', music: 'ruins', dark: true,
@@ -335,7 +405,7 @@
     },
     {
       name: 'FASE SONORA', zone: 'Zona XVII', theme: 'sky', music: 'sky',
-      segs: [['start', 10], ['phase', 16], ['gap', 3], ['foes', 10, { types: ['4', '5'] }], ['phase', 16, { vinilo: true }], ['gap', 3], ['spikes', 10], ['exit', 10]]
+      segs: [['start', 10], ['phase', 16], ['gap', 3], ['foes', 10, { types: ['4', '4'] }], ['phase', 16, { vinilo: true }], ['gap', 3], ['spikes', 10], ['exit', 10]]
     },
     {
       name: 'BLOQUES ARMONICOS', zone: 'Zona XVIII', theme: 'obsidian', music: 'obsidian',
@@ -343,7 +413,13 @@
     },
     {
       name: 'RUTA DE ECO', zone: 'Zona XIX', theme: 'forest', music: 'forest', boss: true, bossName: 'EL GRAN ALGORITMO',
-      segs: [['start', 10], ['echo', 20, { vinilo: true }], ['path', 6], ['foes', 10, { types: ['7', '8'] }], ['spikes', 10], ['arena', 32, { boss: 'A' }]]
+      segs: [['start', 10], ['echo', 20, { vinilo: true }], ['path', 8],
+        ['gauntlet', 16, { types: ['3', '7', '1'] }],
+        ['foes', 14, { types: ['3', '9', '8'] }], ['farol', 6], ['spikes', 12],
+        ['gauntlet', 18, { types: ['9', '3', '7', '1'] }],
+        ['foes', 14, { types: ['8', '9', '3'] }], ['heart', 8], ['spikes', 12],
+        ['gauntlet', 16, { types: ['9', '7'] }],
+        ['arenaFinal', 44, { boss: 'A' }]]
     }
   ];
 
@@ -356,6 +432,21 @@
       if (fn) fn(b, x, s[1], s[2] || {});
       x += s[1];
     });
+    // Murcielagos (tipo '5', parasito) por zona: ninguno en I-II; 1 en III casi al final;
+    // luego el doble por zona (IV=2, V=4, VI=8...) con tope 16. Se reparten en el tercio
+    // final del mapa real, a media altura, para que aparezcan tarde y de a poco.
+    const zoneNum = index + 1;
+    if (zoneNum >= 3) {
+      const nBats = Math.min(16, Math.pow(2, zoneNum - 3));
+      const preCols = b.done().cols - 4; // columnas reales del mapa de diseño
+      for (let i = 0; i < nBats; i++) {
+        const frac = nBats === 1 ? 0.86 : (0.62 + 0.34 * (i / (nBats - 1)));
+        const c = Math.max(0, Math.floor(preCols * frac));
+        const r = b.gy - 5 + (i % 2 === 0 ? 0 : -1);
+        if (b.g[r] && b.g[r][c] === '.') b.g[r][c] = '5';
+        else if (b.g[b.gy - 5] && b.g[b.gy - 5][c] === '.') b.g[b.gy - 5][c] = '5';
+      }
+    }
     const out = b.done();
     // extrae entidades del mapa
     const spawns = [];
@@ -374,7 +465,8 @@
       index, name: def.name, zone: def.zone, theme: def.theme, music: def.music,
       boss: !!def.boss, bossName: def.bossName || null, wind: def.wind || 0, dark: !!def.dark, slippery: !!def.slippery,
       rows, cols: out.cols, rowsCount: out.rowsCount,
-      w: out.cols * 16, h: out.rowsCount * 16, spawns
+      w: out.cols * 16, h: out.rowsCount * 16, spawns,
+      arenaMinX: (typeof b.arenaMinX === 'number') ? b.arenaMinX : null
     };
   }
 

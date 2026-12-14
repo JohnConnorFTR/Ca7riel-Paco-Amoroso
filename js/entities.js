@@ -68,7 +68,8 @@
       for (let r = b.r0; r <= b.r1; r++) {
         for (let c = b.c0; c <= b.c1; c++) {
           const solid = world.solid(c, r);
-          const plat = world.oneWay(c, r) && e.vy > 0 && e.prevBottom <= r * TILE + 4 && !e.dropThrough;
+          // jefe final: NO usa plataformas '-'. Solo se apoya en suelo solido (el piso base).
+          const plat = world.oneWay(c, r) && e.vy > 0 && e.prevBottom <= r * TILE + 4 && !e.dropThrough && !(e.type === 'A' && e.kind === 'boss');
           if (!solid && !plat) continue;
           if (e.vy > 0) {
             e.y = r * TILE - e.h;
@@ -127,7 +128,6 @@
     this.attackTimer = 0; this.attackCd = 0; this.attackId = 0; this.atkDir = 'side';
     this.atkWeapon = 0;
     this.atkCharged = false;
-    this.forceAttack = false;
     this.attackBuffered = false;
     this.downHoldT = 0;
     this.downShockDone = false;
@@ -162,6 +162,7 @@
     this.animT++;
     // truco: Papota siempre activa (se repone si un snapshot online la apagó)
     if (G.cheatPapota && this.papotaTimer <= 0) this.papotaTimer = 840;
+    // truco: impulso siempre disponible, sin importar la zona
     if (this.attackTimer > 0) this.attackTimer--;
     if (this.attackCd > 0) this.attackCd--;
     if (this.comboTimer > 0) { this.comboTimer--; if (this.comboTimer === 0) this.comboCount = 0; }
@@ -215,6 +216,7 @@
       } else {
         this.ci = next;
         this.cfg = CHARS[this.ci];
+        if (G.Save && G.Save.data && G.Save.data) { G.Save.data.personaje = this.ci; G.Save.write(); }
         this.swapCd = 14;
         this.iframes = Math.max(this.iframes, 8);
         this.attackTimer = 0;
@@ -311,8 +313,9 @@
       }
     }
 
+    if (G.cheatPapota) this.abilities.dash = true;
     // impulso
-    if (this.abilities.dash && In.pressed('dash') && this.dashCd <= 0 && this.dashUsed < 1 && !this.superRequested) {
+    if ((this.abilities.dash || G.cheatPapota) && In.pressed('dash') && this.dashCd <= 0 && this.dashUsed < 1 && !this.superRequested) {
       this.dashTimer = 9; this.dashCd = 26; this.dashUsed = 1;
       this.vx = this.dir * this.cfg.dash; this.vy = 0;
       this.iframes = Math.max(this.iframes, 14);
@@ -330,12 +333,10 @@
       this.vy = Math.min(this.vy + (this.vy > 0 ? fall : rise), 12);
     }
 
-    // cambio de arma: permite atacar de inmediato
-    if (this.forceAttack) { this.attackCd = 0; this.attackBuffered = false; }
     // buffer de ataque: guarda la pulsación si está en cooldown
     if (In.pressed('attack') && this.attackCd > 0) this.attackBuffered = true;
-    // ataque direccional (arriba, abajo o hacia donde mira)
-    const wantAttack = In.pressed('attack') || this.forceAttack || (this.attackBuffered && this.attackCd <= 0);
+    // ataque direccional (arriba, abajo o hacia donde mira). Cambiar de instrumento NO ataca.
+    const wantAttack = In.pressed('attack') || (this.attackBuffered && this.attackCd <= 0);
     // la guitarra nunca consume luz; el bajo consume 1 si hay luz o dispara onda básica con mayor cooldown si luz === 0
     const atkWeapon = this.weapon;
     if (wantAttack && this.attackCd <= 0 && this.dashTimer <= 0 && this.hurtTimer <= 0) {
@@ -362,7 +363,6 @@
       G.Audio.sfx(atkWeapon === 2 ? 'attackBass' : 'attack');
       this.downShockDone = false;
     }
-    this.forceAttack = false;
 
     Phys.step(this, world);
 
@@ -404,6 +404,9 @@
     if (G.game && G.game.cur && typeof G.game.cur.deaths === 'number') G.game.cur.deaths++;
     if (this.hp <= 0) {
       this.hp = 0; this.dead = true; this.vy = -5;
+      // sin corazones se pierde toda la luz: la que llevas y la guardada
+      this.luz = 0;
+      if (G.Save && G.Save.data) { G.Save.data.luz = 0; if (G.Save.write) G.Save.write(); }
       G.Audio.sfx('lose');
     } else if (!noTeleport) {
       // empezar desde el último checkpoint (consola)
@@ -438,7 +441,7 @@
     'B': { kind: 'boss', hp: 48, w: 50, h: 62, dmg: 1, luz: 20, spd: 0.85 },
     'C': { kind: 'boss', hp: 65, w: 46, h: 58, dmg: 1, luz: 25, spd: 1.1 },
     'Z': { kind: 'boss', hp: 85, w: 56, h: 68, dmg: 2, luz: 30, spd: 0.9 },
-    'A': { kind: 'boss', hp: 115, w: 62, h: 74, dmg: 2, luz: 40, spd: 0.7 },
+    'A': { kind: 'boss', hp: 230, w: 144, h: 172, dmg: 2, luz: 40, spd: 1.1 },
     '4': { kind: 'amplificador', hp: 5, w: 14, h: 18, dmg: 1, luz: 5, spd: 0 },
     '5': { kind: 'parasito', hp: 3, w: 12, h: 12, dmg: 1, luz: 3, spd: 0.4 },
     '6': { kind: 'maniqui', hp: 4, w: 14, h: 22, dmg: 1, luz: 4, spd: 0 },
@@ -465,6 +468,7 @@
     this.baseY = this.y;
     this.state = (this.kind === 'plomo') ? 'walk' : 'idle'; this.stateT = 0; this.phase = 1;
     this.shield = null; this.shieldT = 0; this.stunT = 0;
+    // jefe final: SIN ventana vulnerable. Recibe daño siempre (solo el escudo de frecuencia lo reduce).
     this.beltDir = 0;
     this.chargeCd = (this.kind === 'plomo') ? 120 : 0;
     this.shootCd = (this.kind === 'sintonizador' || this.kind === 'amplificador') ? 120 : (60 + Math.random() * 60);
@@ -472,6 +476,7 @@
     this.floatT = Math.random() * 10;
   }
   Enemy.prototype.hurt = function (dmg, fx, weapon) {
+    if (this.dead) return;
     // escudo de frecuencia (jefe final): requiere instrumento correcto
     if (this.shield) {
       const sh = this.shield;
@@ -550,12 +555,36 @@
         fx.burst(cx, cy, 4, '#ff5c7a', 1);
       }
     } else if (this.kind === 'parasito') {
-      // persigue lentamente y escapa cuando recibe daño
+      // murcielago vampiro: vuela POR ARRIBA tuyo, erratico, y te persigue sin apuntar exacto
+      // mas lento que tu carrera (2.2..3.2): si corres, escapas; si te quedas quieto, te alcanza y toca
+      const distP = G.dist(px, py, cx, cy);
       if (this.fleeing > 0) { this.fleeing--; }
-      const dx = px - cx, dy = py - cy;
-      const flee = this.fleeing > 0 ? -1 : 1;
-      this.vx = G.approach(this.vx, Math.sign(dx) * 0.4 * flee, 0.02);
-      this.vy = G.approach(this.vy, Math.sign(dy) * 0.4 * flee, 0.02);
+      if (this.fleeing > 0) {
+        // recien golpeado: se aleja hacia arriba y hacia atras unos instantes
+        this.vx = G.approach(this.vx, (cx < px ? -1.1 : 1.1), 0.06);
+        this.vy = G.approach(this.vy, -1.0 + Math.sin(this.t * 0.22) * 0.6, 0.06);
+      } else if (distP > 420) {
+        // lejos: orbita su casa con vaiven
+        this.vx = G.approach(this.vx, Math.sin(this.t * 0.02) * 0.5, 0.03);
+        this.vy = G.approach(this.vy, Math.sin(this.t * 0.09) * 0.5, 0.03);
+      } else {
+        // persigue un punto ERRATICO sobre tu cabeza: orbita y oscila, nunca va al centro exacto
+        this._batPhase = (this._batPhase || Math.random() * 100);
+        this._batPhase += 0.045;
+        const orbR = 26 + Math.sin(this._batPhase * 0.7) * 10;              // radio de orbita 16..36
+        const aimX = px + Math.cos(this._batPhase) * orbR + Math.sin(this.t * 0.31) * 9;
+        const aimY = (py - player.h / 2 - 8) + Math.sin(this._batPhase * 1.7) * 10 + Math.sin(this.t * 0.23) * 6;
+        const dx = aimX - cx, dy = aimY - cy;
+        const dd = Math.max(1, Math.hypot(dx, dy));
+        // velocidad deseada menor que la carrera mas lenta (2.2). Cerca acelera un poco.
+        let wantX = (dx / dd) * 1.85, wantY = (dy / dd) * 1.45;
+        if (distP < 46) { wantX *= 1.25; wantY *= 1.25; }              // remate corto: si estas quieto, te toca
+        // el aleteo manda: vaiven vertical fuerte + zigzag lateral
+        wantY += Math.sin(this.t * 0.28) * 0.7;
+        wantX += Math.sin(this.t * 0.19 + 1.3) * 0.35;
+        this.vx = G.approach(this.vx, wantX, 0.045);
+        this.vy = G.approach(this.vy, wantY, 0.055);
+      }
       this.x += this.vx; this.y += this.vy;
       if (this.y < 8) this.y = 8;
       if (this.y + this.h > world.h) this.y = world.h - this.h;
@@ -644,14 +673,61 @@
     }
   };
 
+  // origen de tiro del jefe final: ARRIBA de la cabeza. El dibujo sobresale 76*scale sobre los pies,
+  // asi que la coronilla visual esta unos px por encima de la caja (y - 8). De ahi salen las bolas.
+  function bossMuzzleY(boss) { return boss.y - 10; }
+
+  // tiro con distancia del jefe final: mas fuerza y mas vida que antes para llegar mucho mas lejos.
+  // No apunta exacto: suma un error chico al azar. Devuelve {vx, vy} listos para la bola pesada.
+  function bossBallVelocity(shooter, targetX, targetY, speed) {
+    const ox = shooter.x + shooter.w / 2, oy = bossMuzzleY(shooter);
+    const dx = targetX - ox, dy = targetY - oy;
+    const dist = Math.max(40, Math.sqrt(dx * dx + dy * dy));
+    const t = G.clamp((dist - 120) / 760, 0, 1); // 0 cerca, 1 muy lejos (arena ancha: 640+ px)
+    const sp = (speed || 4.6) * (0.82 + 1.05 * t); // cerca 0.82x, lejos 1.87x (antes 0.78/1.63)
+    let a = Math.atan2(dy, dx);
+    a += (Math.random() - 0.5) * 0.22; // error +-6 grados: poco preciso
+    const vx = Math.cos(a) * sp;
+    let vy = Math.sin(a) * sp;
+    // arco para que la bola no caiga antes de llegar: si esta lejos, sube mucho mas
+    vy -= 0.25 + 1.35 * t;
+    return { vx, vy, dist };
+  }
+
   Enemy.prototype.updateBoss = function (world, player, fx, game) {
     const cx = this.x + this.w / 2, px = player.x + player.w / 2;
-    const minX = Math.max(16, (this.homeX || this.x) - 300);
+    const arenaL = (this.type === 'A' && typeof this.arenaMinX === 'number') ? this.arenaMinX : null;
+    const minX = arenaL !== null ? Math.max(16, arenaL) : ((this.type === 'A') ? Math.max(16, (this.homeX || this.x) - 120) : Math.max(16, (this.homeX || this.x) - 300));
     const maxX = world.w - this.w - 16;
     this.vx = 0;
     if (this.y > world.h) { this.x = this.homeX; this.y = this.homeY; this.vy = 0; }
+    // jefe final: solo suelo base. Si quedo sobre una plataforma '-', la atraviesa y cae.
+    if (this.type === 'A' && this.onGround) {
+      const brF = Math.floor((this.y + this.h + 2) / TILE);
+      const ccF = [Math.floor((this.x + 1) / TILE), Math.floor((this.x + this.w - 1) / TILE), Math.floor(cx / TILE)];
+      const soloPlat = ccF.every((cc) => world.oneWay(cc, brF) || !world.solid(cc, brF));
+      const hayPlat = ccF.some((cc) => world.oneWay(cc, brF));
+      if (hayPlat && soloPlat) { this.onGround = false; this.vy = Math.max(this.vy, 0.6); }
+    }
+    // jefe final: si el jugador sale de su arena (atras del ultimo checkpoint), vuelve CAMINANDO a su casa
+    // y se queda quieto ahi. Nunca se teletransporta: asi no desaparece ni aparece en otro lado.
+    if (this.type === 'A' && arenaL !== null && px < arenaL) {
+      this.state = 'idle'; this._summonedA = false;
+      if (this.shield) this.shieldT = Math.min(this.shieldT, 30);
+      const hx = this.homeX || this.x;
+      if (Math.abs(this.x - hx) > 4) {
+        this.dir = hx < this.x ? -1 : 1;
+        this.x += this.dir * 1.6; // camina de vuelta: se lo ve venir, no salta de pantalla
+        this.vy = Math.min(this.vy + 0.6, 9);
+        Phys.step(this, world);
+      } else {
+        this.x = hx; this.vx = 0; this.vy = 0; this.stateT = 60; this.dir = 1;
+      }
+      return;
+    }
     if (this.stunT > 0) {
-      this.stunT--; this.vy = Math.min(this.vy + 0.6, 9);
+      this.stunT--;
+      this.vy = Math.min(this.vy + 0.6, 9);
       Phys.step(this, world);
       this.x = G.clamp(this.x, minX, maxX);
       return;
@@ -671,7 +747,7 @@
       // F: activar escudo en fases 2 y 3
       if (this.type === 'A' && newPhase >= 2) { this.shield = (Math.random() < 0.5) ? 1 : 2; this.shieldT = 180; }
     }
-    const speed = this.phase === 1 ? 0.7 : this.phase === 2 ? 1.0 : 1.3;
+    const speed = this.type === 'A' ? (this.phase === 1 ? 1.15 : this.phase === 2 ? 1.55 : 1.95) : (this.phase === 1 ? 0.7 : this.phase === 2 ? 1.0 : 1.3);
 
     // F: gestion del escudo
     if (this.type === 'A') {
@@ -683,16 +759,19 @@
       }
     }
 
-    // C: dash telegrafiado
-    if (this.type === 'C' && this.state === 'telegraph') {
+    // jefe final: casi no espera quieto entre ataques
+    if (this.type === 'A' && this.state === 'idle' && this.stateT > 16) this.stateT = 16;
+    // dash telegrafiado (C y jefe final)
+    if ((this.type === 'C' || this.type === 'A') && this.state === 'telegraph') {
+      this.moveDir = (px < cx) ? -1 : 1; // sigue al jugador hasta que despega el dash
       this.vy = Math.min(this.vy + 0.6, 9);
       Phys.step(this, world);
-      if (this.stateT <= 0) { this.state = 'dash'; this.stateT = 18; this.dashDir = (px < cx) ? -1 : 1; }
+      if (this.stateT <= 0) { this.state = 'dash'; this.stateT = 18; this.dashDir = (typeof this.moveDir === 'number') ? this.moveDir : ((px < cx) ? -1 : 1); }
       this.x = G.clamp(this.x, minX, maxX);
       return;
     }
-    if (this.type === 'C' && this.state === 'dash') {
-      this.x += this.dashDir * 6.5;
+    if ((this.type === 'C' || this.type === 'A') && this.state === 'dash') {
+      this.x += this.dashDir * (this.type === 'A' ? 5.2 : 6.5);
       this.vy = Math.min(this.vy + 0.6, 9);
       Phys.step(this, world);
       if (this.stateT <= 0) { this.state = 'idle'; this.stateT = 40; }
@@ -702,7 +781,7 @@
 
     if (this.state === 'idle') {
       this.dir = px < cx ? -1 : 1;
-      this.x += this.dir * speed * (this.type === 'C' ? 1.4 : 1);
+      this.x += this.dir * speed * (this.type === 'A' ? 1.5 : (this.type === 'C' ? 1.4 : 1));
       this.vy = Math.min(this.vy + 0.6, 9);
       Phys.step(this, world);
       if (this.stateT <= 0) {
@@ -717,23 +796,30 @@
           else if (this.phase === 2) this.state = r < 0.35 ? 'jump' : r < 0.65 ? 'shoot' : 'summon';
           else this.state = r < 0.3 ? 'beam' : r < 0.6 ? 'jump' : 'summon';
         } else if (this.type === 'A') {
-          if (this.phase === 1) this.state = r < 0.5 ? 'jump' : 'shoot';
-          else if (this.phase === 2) this.state = r < 0.35 ? 'jump' : r < 0.65 ? 'fan' : 'shoot';
-          else this.state = r < 0.25 ? 'rays' : r < 0.5 ? 'jump' : r < 0.75 ? 'fan' : 'shoot';
+          // si estas muy cerca, busca aplastarte: salta sobre vos
+          if (Math.abs(px - cx) < 130 && this.onGround) {
+            this.state = 'crush'; this.crushX = px; this.vy = -10.5; this.stateT = 90;
+            if (game && game.dialogue) game.dialogue('¡TE QUIERE APLASTAR: SALÍ DE AHÍ!', 80);
+            G.Audio.sfx('boss');
+          }
+          else if (this.phase === 1) this.state = r < 0.65 ? 'jump' : r < 0.8 ? 'telegraph' : 'shoot';
+          else if (this.phase === 2) this.state = r < 0.4 ? 'jump' : r < 0.6 ? 'telegraph' : r < 0.75 ? 'fan' : r < 0.88 ? 'summon' : 'shoot';
+          else this.state = r < 0.18 ? 'rays' : r < 0.45 ? 'jump' : r < 0.63 ? 'telegraph' : r < 0.8 ? 'summon' : r < 0.92 ? 'fan' : 'shoot';
         } else {
           if (this.phase === 1) this.state = r < 0.6 ? 'jump' : 'shoot';
           else if (this.phase === 2) this.state = r < 0.45 ? 'jump' : r < 0.75 ? 'shoot' : 'summon';
           else this.state = r < 0.4 ? 'beam' : r < 0.7 ? 'jump' : 'summon';
         }
         this.stateT = (this.state === 'beam' || this.state === 'rays') ? 90 : 60;
-        if (this.state === 'jump' || this.state === 'telegraph') { if (this.state === 'jump') { this.vy = -8.5; this.stateT = 50; } }
+        this.moveDir = (px < cx) ? -1 : 1; // direccion del salto/dash elegido (no cambia en el aire)
+        if (this.state === 'jump' || this.state === 'telegraph') { if (this.state === 'jump') { this.vy = (this.type === 'A' && this.phase >= 2) ? -9.3 : -8.5; this.stateT = 50; } }
         if (this.state === 'telegraph') this.stateT = 30;
         if (this.state === 'beam' || this.state === 'rays') { this.beamT = 0; G.Audio.sfx('boss'); }
         if (this.state === 'fan') this.stateT = 50;
       }
     } else if (this.state === 'jump') {
       this.vy = Math.min(this.vy + 0.62, 10);
-      this.x += this.dir * speed * 1.6;
+      this.x += (typeof this.moveDir === 'number' ? this.moveDir : this.dir) * speed * (this.type === 'A' ? 2.2 : 1.6);
       const before = this.onGround;
       Phys.step(this, world);
       if (this.onGround && !before && this.vy === 0) {
@@ -744,7 +830,7 @@
         if (this.type === 'A') {
           for (let wv = 0; wv < 2; wv++) {
             const side = wv ? 1 : -1;
-            game.projectiles.push({ x: this.x + this.w / 2, y: this.y + this.h - 8, vx: side * 3.0, vy: -0.4, r: 6, life: 90, dmg: 1, friendly: false, wave: true, color: '#8a6bff' });
+            game.projectiles.push({ x: this.x + this.w / 2, y: this.y + this.h - 8, vx: side * 4.4, vy: -2.6, r: 7, life: 280, dmg: 1, friendly: false, grav: 0.22, explodes: true, blastR: 46, color: '#ff7a5c' });
           }
           G.game.shake = 1.2;
         } else if (this.phase >= 2) {
@@ -761,16 +847,73 @@
         }
         this.state = 'idle'; this.stateT = 50;
       }
+    } else if (this.state === 'crush') {
+      // aplastamiento del jefe final: cae persiguiendo al jugador en el aire. Si lo toca al caer, lo mata de una.
+      this.vy = Math.min(this.vy + 0.62, 12);
+      const tx = px; // sigue al jugador: si se mueve, el jefe corrige en el aire (no salta a un punto viejo)
+      const dxc = tx - cx;
+      const stepC = (this.phase === 3 ? 4.4 : 3.6);
+      this.x += G.clamp(dxc, -stepC, stepC);
+      this.dir = dxc < 0 ? -1 : 1;
+      const beforeC = this.onGround;
+      const vyPre = this.vy;
+      Phys.step(this, world);
+      const vyNow = (this.vy === 0 && vyPre > 0) ? vyPre : this.vy;
+      const crushPlayer = (pl) => {
+        if (!pl || pl.dead) return false;
+        if (G.aabb({ x: this.x, y: this.y, w: this.w, h: this.h }, { x: pl.x, y: pl.y, w: pl.w, h: pl.h })) return true;
+        // cayendo sobre la cabeza: los pies del jefe ya pasaron la cabeza del jugador
+        const overlapX = this.x < pl.x + pl.w && this.x + this.w > pl.x;
+        const bossFeet = this.y + this.h;
+        return overlapX && vyNow > 1 && bossFeet >= pl.y - 2 && bossFeet <= pl.y + pl.h;
+      };
+      if (vyNow > 1) {
+        let killed = false;
+        if (crushPlayer(player)) {
+          player.hp = 0; player.dead = true; player.deadT = 0; player.vy = -4;
+          player.luz = 0;
+          if (G.Save && G.Save.data) { G.Save.data.luz = 0; if (G.Save.write) G.Save.write(); }
+          if (game && typeof game.deaths === 'number') game.deaths++;
+          if (game && game.addPopup) game.addPopup(player.x + player.w / 2, player.y - 6, '¡APLASTADO!', '#ff5c5c');
+          G.game.shake = 1.2; G.Audio.sfx('lose');
+          fx.burst(player.x + player.w / 2, player.y + player.h / 2, 26, '#ff8a5c', 3.4);
+          killed = true;
+        }
+        // en online, el mismo aplastamiento mata al invitado
+        if (game && game.online && game.isHost && game.partner && !game.partner.dead && crushPlayer(game.partner)) {
+          game.remoteHp = 0; game.remoteDead = true; game.remoteFallT = 0; game.remote = null;
+          game.partner.luz = 0;
+          if (typeof game.deaths === 'number') game.deaths++;
+          if (G.Net) G.Net.send({ t: 'hp', hp: 0 });
+          if (game.dialogue) game.dialogue('¡TU COMPAÑERO FUE APLASTADO!', 90);
+          fx.burst(game.partner.x + game.partner.w / 2, game.partner.y + game.partner.h / 2, 26, '#ff8a5c', 3.4);
+          killed = true;
+        }
+        if (killed && this.state === 'crush') { this.state = 'idle'; this.stateT = 30; }
+      }
+      if (this.state === 'crush' && this.onGround && !beforeC && this.vy === 0) {
+        G.Audio.sfx('slam'); G.game.shake = 1.2;
+        fx.burst(this.x + this.w / 2, this.y + this.h, 34, '#ffb066', 4);
+        this.state = 'idle'; this.stateT = 50;
+      }
+      if (this.state === 'crush' && this.stateT-- <= 0) { this.state = 'idle'; this.stateT = 40; }
     } else if (this.state === 'shoot') {
       this.vy = Math.min(this.vy + 0.6, 9);
       Phys.step(this, world);
-      if (this.stateT % 22 === 0 && this.stateT > 0 && G.dist(px, player.y + player.h / 2, cx, this.y + 30) > 72) {
+      if (this.stateT % 22 === 0 && this.stateT > 0 && G.dist(px, player.y + player.h / 2, cx, (this.type === 'A' ? bossMuzzleY(this) : this.y + 30)) > 72) {
         if (this.type === 'C') {
           // burst de 3 proyectiles
           for (let i = -1; i <= 1; i++) {
-            const a = Math.atan2(player.y + 8 - (this.y + 30), px - cx) + i * 0.22;
-            game.projectiles.push({ x: cx, y: this.y + 30, vx: Math.cos(a) * 3.0, vy: Math.sin(a) * 3.0, r: 5, life: 200, dmg: 1, friendly: false, color: '#7cf0ff' });
+            const a = Math.atan2(player.y + 8 - (this.type === 'A' ? this.y + this.h - 36 : this.y + 30), px - cx) + i * 0.22;
+            game.projectiles.push({ x: cx, y: (this.type === 'A' ? this.y + this.h - 36 : this.y + 30), vx: Math.cos(a) * 3.0, vy: Math.sin(a) * 3.0, r: 5, life: 200, dmg: 1, friendly: false, color: '#7cf0ff' });
           }
+          G.Audio.sfx('orb');
+        } else if (this.type === 'A') {
+          // bola viscosa: sale de ARRIBA de la cabeza con arco y cae por gravedad. Explota al tocar suelo, pared o jugador.
+          // la fuerza se calcula por distancia (error chico): lejos llega mucho mas lejos, cerca corta.
+          const ny = bossMuzzleY(this);
+          const v = bossBallVelocity(this, px, player.y + 8, 4.6);
+          game.projectiles.push({ x: cx, y: ny, vx: v.vx, vy: v.vy, r: 7, life: 420, dmg: 1, friendly: false, grav: 0.20, explodes: true, blastR: 46, color: '#ff7a5c' });
           G.Audio.sfx('orb');
         } else {
           const a = Math.atan2(player.y + 8 - (this.y + 30), px - cx);
@@ -782,11 +925,21 @@
     } else if (this.state === 'fan') {
       this.vy = Math.min(this.vy + 0.6, 9);
       Phys.step(this, world);
-      if (this.stateT === 45 && G.dist(px, player.y + player.h / 2, cx, this.y + 34) > 72) {
+      if (this.stateT === 45 && G.dist(px, player.y + player.h / 2, cx, (this.type === 'A' ? bossMuzzleY(this) : this.y + 34)) > 72) {
         const n = (this.phase === 3) ? 5 : 3;
         for (let i = 0; i < n; i++) {
           const ang = -0.8 + (1.6 / (n - 1)) * i;
-          game.projectiles.push({ x: cx, y: this.y + 34, vx: Math.cos(ang) * 3.2, vy: Math.sin(ang) * 3.2, r: 5, life: 200, dmg: 1, friendly: false, color: '#b48cff' });
+          if (this.type === 'A') {
+            // abanico centrado en el jugador, desde la coronilla, con fuerza por distancia (error chico por bala)
+            const ny2 = bossMuzzleY(this);
+            const baseA = Math.atan2(player.y + 8 - ny2, px - cx);
+            const distF = G.clamp((G.dist(px, player.y + 8, cx, ny2) - 120) / 760, 0, 1);
+            const spdF = 4.5 * (0.82 + 1.05 * distF);
+            const aF = baseA + ang * 0.55 + (Math.random() - 0.5) * 0.18;
+            game.projectiles.push({ x: cx, y: ny2, vx: Math.cos(aF) * spdF, vy: Math.sin(aF) * spdF - (0.25 + 1.35 * distF), r: 7, life: 420, dmg: 1, friendly: false, grav: 0.20, explodes: true, blastR: 46, color: '#ff7a5c' });
+          } else {
+            game.projectiles.push({ x: cx, y: this.y + 34, vx: Math.cos(ang) * 3.2, vy: Math.sin(ang) * 3.2, r: 5, life: 200, dmg: 1, friendly: false, color: '#b48cff' });
+          }
         }
         G.Audio.sfx('orb');
       }
@@ -798,29 +951,45 @@
       if (this.beamT === 40) { G.Audio.sfx('slam'); G.game.shake = 0.9; }
       if (this.beamT > 40 && this.beamT < 110 && this.beamT % 8 === 0) {
         const rx = px + (Math.random() - 0.5) * 80;
-        game.projectiles.push({ x: rx, y: -10, vx: 0, vy: 4.5, r: 6, life: 90, dmg: 1, friendly: false, color: '#ffd07a' });
+        game.projectiles.push({ x: rx, y: -10, vx: 0, vy: 4.5, r: 7, life: 120, dmg: 1, friendly: false, grav: 0.12, explodes: true, blastR: 46, color: '#ffd07a' });
       }
       if (this.stateT <= 0) { this.state = 'idle'; this.stateT = 50; }
     } else if (this.state === 'summon') {
       this.vy = Math.min(this.vy + 0.6, 9);
       Phys.step(this, world);
-      if (this.stateT === 40) {
-        const types = (this.type === 'Z') ? ['4', '5', '2'] : ['2'];
-        for (let i = 0; i < types.length; i++) {
-          const e = new Enemy(types[i], this.x + (i ? this.w : -18), this.y + 10);
-          game.enemies.push(e);
-          fx.burst(e.x + 8, e.y + 8, 12, '#b48cff', 2);
+      if (this.stateT <= 40 && !this._summonedA) {
+        this._summonedA = true;
+        if (this.type === 'A') {
+          // el jefe final invoca vampiros (con tope de 4 vivos a la vez)
+          const aliveBats = game.enemies.filter((e) => !e.dead && e.kind === 'parasito').length;
+          const nBats = Math.min(2, Math.max(0, 4 - aliveBats));
+          for (let i = 0; i < nBats; i++) {
+            const e = new Enemy('5', this.x + (i ? this.w + 18 : -18), this.y + 10);
+            e._summoned = true;
+            game._nextEnemyId = (game._nextEnemyId || 10000) + 1;
+            e._id = game._nextEnemyId;
+            game.enemies.push(e);
+            fx.burst(e.x + 8, e.y + 8, 14, '#ff3040', 2.2);
+          }
+          if (nBats > 0 && game.dialogue) game.dialogue('¡VAMPIROS!', 70);
+        } else {
+          const types = (this.type === 'Z') ? ['4', '5', '2'] : ['2'];
+          for (let i = 0; i < types.length; i++) {
+            const e = new Enemy(types[i], this.x + (i ? this.w : -18), this.y + 10);
+            game.enemies.push(e);
+            fx.burst(e.x + 8, e.y + 8, 12, '#7fae8a', 2);
+          }
         }
         G.Audio.sfx('unlock');
       }
-      if (this.stateT <= 0) { this.state = 'idle'; this.stateT = 50; }
+      if (this.stateT <= 0) { this.state = 'idle'; this.stateT = 50; this._summonedA = false; }
     } else if (this.state === 'beam') {
       this.vy = Math.min(this.vy + 0.6, 9);
       Phys.step(this, world);
       this.beamT = (this.beamT || 0) + 1;
       if (this.beamT === 60) { G.Audio.sfx('slam'); G.game.shake = 0.8; }
-      if (this.beamT > 60 && this.beamT < 100 && this.beamT % 6 === 0 && G.dist(px, player.y + player.h / 2, cx, this.y + 34) > 72) {
-        game.projectiles.push({ x: cx, y: this.y + 34, vx: Math.cos(Math.PI / 2) * 3.4 * ((this.beamT % 12) ? 1 : -1), vy: 3.2, r: 5, life: 100, dmg: 1, friendly: false, color: '#ffd07a' });
+      if (this.beamT > 60 && this.beamT < 100 && this.beamT % 6 === 0 && G.dist(px, player.y + player.h / 2, cx, (this.type === 'A' ? bossMuzzleY(this) : this.y + 34)) > 72) {
+        game.projectiles.push({ x: cx, y: (this.type === 'A' ? bossMuzzleY(this) : this.y + 34), vx: Math.cos(Math.PI / 2) * 3.4 * ((this.beamT % 12) ? 1 : -1), vy: 3.2, r: 5, life: 100, dmg: 1, friendly: false, color: '#ffd07a' });
       }
       if (this.stateT <= 0) { this.state = 'idle'; this.stateT = 50; }
     } else if (this.state === 'roar') {

@@ -37,7 +37,7 @@
           '— Boludo, tocamos horrible.',
           '— Si, pero tocamos.'
         ],
-        unlock: 'Impulso (E)'
+        unlock: 'Impulso (S)'
       },
       {
         before: [
@@ -432,9 +432,9 @@
         'MOVER  ← →',
         'SALTAR  ESPACIO',
         'ATACAR  D',
-        'INSTRUMENTO  A ALTERNA · S PUÑO',
+        'INSTRUMENTO  A ALTERNA · E PUÑO',
         'CAMBIAR  (Q/W)',
-        'IMPULSO  E',
+        'IMPULSO  S',
         'MODO PAPOTA  <F>',
         'PAUSA  ESC',
         'SILENCIO  M'

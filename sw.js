@@ -2,7 +2,7 @@
    Cada vez que hay red, el juego busca la versión nueva en el servidor:
    sw.js y las páginas se piden siempre sin caché; los demás archivos se sirven
    al instante si están en caché y se actualizan en segundo plano. */
-const VERSION = 58;
+const VERSION = 85;
 const CACHE = 'papota-v' + VERSION;
 const START_URL = './jugar.html?v=' + VERSION;
 

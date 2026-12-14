@@ -84,7 +84,7 @@
         G.Audio.sfx('confirm');
         const d = G.Save.data;
         if (this.sel === 0) {
-          d.level = 0; d.totalLuz = 0; d.finished = false; d.hasBeto = false; d.hasGuitar = false; d.hasBass = false; d.weapon = 0; d.vinilos = {}; d.records = {}; G.Save.write();
+          d.level = 0; d.totalLuz = 0; d.luz = 0; d.personaje = 0; d.finished = false; d.hasBeto = false; d.hasGuitar = false; d.hasBass = false; d.weapon = 0; d.vinilos = {}; d.records = {}; G.Save.write();
           G.game.go('story', { mode: 'intro' });
         } else if (this.sel === 1) {
           const lv = Math.min(d.level || 0, G.Levels.count - 1);
@@ -196,9 +196,9 @@
         ['SALTAR', 'ESPACIO  (doble en el aire)'],
         ['AGACHARSE', '↓ + ESPACIO  (atravesar plataformas)'],
         ['ATACAR', 'D  (↑ o ↓ para arriba/abajo)'],
-        ['INSTRUMENTO', 'A alterna (guitarra/bajo) · S puño'],
+        ['INSTRUMENTO', 'A alterna (guitarra/bajo) · E puño'],
         ['PERSONAJE', 'Q atrás · W adelante  (beat = doble)'],
-        ['IMPULSO', 'E'],
+        ['IMPULSO', 'S'],
         ['MODO PAPOTA', '<F>  (barra al 100%)'],
         ['COMBO', 'Atacá en el pulso musical para +daño'],
         ['PAUSA', 'ESC'],

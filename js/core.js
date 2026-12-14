@@ -24,11 +24,11 @@
     down: ['ArrowDown'],
     jump: ['Space'],
     attack: ['KeyD'],
-    dash: ['KeyE'],
+    dash: ['KeyS'],
     super: ['KeyF'],
     swap: ['KeyQ'],
     swapNext: ['KeyW'],
-    weapon: ['KeyS'],
+    weapon: ['KeyE'],
     weapon1: ['KeyA'],
     confirm: ['Enter'],
     back: ['Escape'],
@@ -93,8 +93,9 @@
       pl.luz = Math.max(pl.luz || 0, 2);
       pl.hasGuitar = true;
       pl.hasBass = true;
+      pl.abilities.dash = true;
       if (!pl.weapon) pl.weapon = 1;
-      if (sc.partner) { sc.partner.hasGuitar = true; sc.partner.hasBass = true; }
+      if (sc.partner) { sc.partner.hasGuitar = true; sc.partner.hasBass = true; sc.partner.abilities.dash = true; }
       sc._reaper = null; // la parca nace pegada a la cabeza, sin arrastrarse
     }
     G.cheatNotice = 'on';
@@ -129,7 +130,7 @@
 
   /* ---------------- Guardado ---------------- */
   const KEY = 'lumen-save-v1';
-  const DEFAULTS = { level: 0, best: 0, totalLuz: 0, finished: false, hasBeto: false, hasGuitar: false, hasBass: false, weapon: 0, cheat: false, vinilos: {}, records: {}, settings: { music: 0.55, sfx: 0.8, muted: false } };
+  const DEFAULTS = { level: 0, best: 0, totalLuz: 0, luz: 0, personaje: 0, finished: false, hasBeto: false, hasGuitar: false, hasBass: false, weapon: 0, cheat: false, vinilos: {}, records: {}, settings: { music: 0.55, sfx: 0.8, muted: false } };
   const clone = (o) => JSON.parse(JSON.stringify(o));
   G.Save = {
     data: clone(DEFAULTS),

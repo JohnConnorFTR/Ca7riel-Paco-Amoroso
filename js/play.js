@@ -54,6 +54,7 @@
       const p = new G.Player(32, 100);
       p.abilities.double = lv >= 2;
       p.abilities.dash = lv >= 1;
+      if (G.cheatPapota) p.abilities.dash = true;
       p.abilities.fire = false;
       p.maxHp = 3 + (lv >= 4 ? 1 : 0);
       p.hp = p.maxHp;
@@ -66,8 +67,15 @@
       p.hasGuitar = !!G.Save.data.hasGuitar;
       p.hasBass = !!G.Save.data.hasBass;
       if (G.cheatPapota) p.papotaTimer = 840;
+      // la luz se acumula entre niveles: arranca con la guardada, sin bajar de 2
+      p.luz = Math.max(2, G.Save.data.luz || 0);
+      // el personaje guardado manda: al cambiar de nivel no vuelve a Ca7riel
+      let savedChar = (typeof G.Save.data.personaje === 'number') ? G.Save.data.personaje : 0;
+      const maxCharsSaved = G.Save.data.hasBeto ? 3 : 2;
+      if (savedChar >= maxCharsSaved) savedChar = 0;
+      p.ci = savedChar;
+      p.cfg = G.CHARS[p.ci] || G.CHARS[0];
       p.weapon = G.Save.data.weapon || (p.hasBass ? 2 : (p.hasGuitar ? 1 : 0));
-      if (p.luz < 2) p.luz = 2;
       if (!p.hasGuitar && p.weapon === 1) p.weapon = 0;
       if (!p.hasBass && p.weapon === 2) p.weapon = p.hasGuitar ? 1 : 0;
       G.Save.data.hasGuitar = p.hasGuitar;
@@ -87,6 +95,7 @@
           }
           e._id = this.enemies.length;
           if (this.def.bossName) e.bossName = this.def.bossName;
+          if (s.type === 'A' && typeof this.def.arenaMinX === 'number') e.arenaMinX = this.def.arenaMinX;
           this.enemies.push(e);
           if (s.type === 'B' || s.type === 'C' || s.type === 'Z' || s.type === 'A') this.boss = e;
         } else if (s.type === 'o') {
@@ -202,7 +211,7 @@
       const In = G.Input;
       this.time++;
       if (this.cheatNoticeT > 0) this.cheatNoticeT--;
-      else if (G.cheatNotice) { this.cheatNoticeT = 240; G.cheatNotice = null; }
+      else if (G.cheatNotice) { this.cheatNoticeOn = (G.cheatNotice === 'on'); this.cheatNoticeT = 240; G.cheatNotice = null; }
       this.syncCharLock();
       this.netTickWatch();
       if (this.online && !this.isHost) { this.updateGuest(); return; }
@@ -255,7 +264,7 @@
       }
       if (this.dialogueT > 0) this.dialogueT--;
 
-      // cambio de arma (A alterna instrumentos, S puño): cambia y dispara en un gesto
+      // cambio de arma (A alterna instrumentos, E puño): solo cambia el instrumento, no dispara
       const trySwitchWeapon = (target) => {
         if (target === 1 && !p.hasGuitar) return false;
         if (target === 2 && !p.hasBass) return false;
@@ -272,12 +281,12 @@
         return true;
       };
       if (In.pressed('weapon1')) {
-        // A alterna entre los instrumentos ya desbloqueados
-        if (p.hasGuitar && p.hasBass) { if (trySwitchWeapon(p.weapon === 1 ? 2 : 1)) p.forceAttack = true; }
-        else if (p.hasGuitar) { if (trySwitchWeapon(1)) p.forceAttack = true; }
-        else if (p.hasBass) { if (trySwitchWeapon(2)) p.forceAttack = true; }
+        // A alterna entre los instrumentos ya desbloqueados (sin disparar)
+        if (p.hasGuitar && p.hasBass) trySwitchWeapon(p.weapon === 1 ? 2 : 1);
+        else if (p.hasGuitar) trySwitchWeapon(1);
+        else if (p.hasBass) trySwitchWeapon(2);
       }
-      if (In.pressed('weapon') && p.weapon !== 0) { if (trySwitchWeapon(0)) p.forceAttack = true; }
+      if (In.pressed('weapon') && p.weapon !== 0) trySwitchWeapon(0);
 
       p.update(w, this.particles);
 
@@ -559,6 +568,17 @@
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         const pr = this.projectiles[i];
         pr.x += pr.vx; pr.y += pr.vy; pr.life--;
+        // tus disparos no pasan del borde de la pantalla: al salir de camara se destruyen sin pegar en nada
+        if (pr.friendly) {
+          let vx0 = this.cam.x, vy0 = this.cam.y;
+          if (pr.guest && this.partner) {
+            const gp = this.remote || this.partner;
+            const gx = (typeof gp.x === 'number' ? gp.x : this.partner.x), gy = (typeof gp.y === 'number' ? gp.y : this.partner.y);
+            vx0 = G.clamp(gx + (this.partner.w || 16) / 2 - G.W / 2 + (this.partner.dir || 1) * 26, 0, Math.max(0, w.w - G.W));
+            vy0 = G.clamp(gy + (this.partner.h || 24) / 2 - G.H * 0.56, 0, Math.max(0, w.h - G.H));
+          }
+          if (pr.x < vx0 - pr.r || pr.x > vx0 + G.W + pr.r || pr.y < vy0 - pr.r || pr.y > vy0 + G.H + pr.r) { this.projectiles.splice(i, 1); continue; }
+        }
         if (!pr.trail) pr.trail = [];
         pr.trail.push({ x: pr.x, y: pr.y });
         if (pr.trail.length > 14) pr.trail.shift();
@@ -572,7 +592,8 @@
         if (!pr.wave) {
           const c = Math.floor(pr.x / TILE), r = Math.floor(pr.y / TILE);
           if (w.solid(c, r)) {
-            this.particles.burst(pr.x, pr.y, 5, pr.color, 1.4);
+            if (pr.explodes) this.explodeBall(pr.x, pr.y, pr);
+            else this.particles.burst(pr.x, pr.y, 5, pr.color, 1.4);
             this.projectiles.splice(i, 1); continue;
           }
         }
@@ -645,6 +666,11 @@
             }
           }
         } else {
+          if (pr.explodes && G.aabb({ x: pr.x - pr.r, y: pr.y - pr.r, w: pr.r * 2, h: pr.r * 2 }, { x: p.x, y: p.y, w: p.w, h: p.h })) {
+            // bola pesada: al tocar al jugador, explota
+            this.explodeBall(pr.x, pr.y, pr);
+            this.projectiles.splice(i, 1); continue;
+          }
           if (G.aabb({ x: pr.x - pr.r, y: pr.y - pr.r, w: pr.r * 2, h: pr.r * 2 }, { x: p.x, y: p.y, w: p.w, h: p.h })) {
             if (p.swapTimer > 0) {
               // contra-pulso: desviar el proyectil
@@ -658,7 +684,10 @@
             this.projectiles.splice(i, 1); continue;
           }
         }
-        if (pr.life <= 0 || pr.x < -40 || pr.x > w.w + 40) this.projectiles.splice(i, 1);
+        if (pr.life <= 0 || pr.x < -40 || pr.x > w.w + 40) {
+          if (pr.explodes && pr.life <= 0) this.explodeBall(pr.x, pr.y, pr);
+          this.projectiles.splice(i, 1);
+        }
       }
 
       // recogibles
@@ -810,12 +839,12 @@
       if (!this.online) return;
       this.isHost = Net.role === 'host';
       const p = this.player;
-      // por defecto: host = Ca7riel, guest = Paco
-      if (!this.isHost) { p.ci = 1; p.cfg = G.CHARS[1]; }
+      // tu personaje guardado manda, tambien en online: no se fuerza a Paco al invitado
       this.partner = new G.Player(p.x, p.y);
       this.partner.tx = this.partner.x;
       this.partner.ty = this.partner.y;
-      this.partner.ci = this.isHost ? 1 : 0;
+      this.partner.ci = p.ci === 0 ? 1 : (p.ci === 1 ? 0 : 2);
+      if (this.partner.ci >= (p.hasBass !== undefined ? 3 : 2) && !G.Save.data.hasBeto) this.partner.ci = p.ci === 0 ? 1 : 0;
       this.partner.cfg = G.CHARS[this.partner.ci];
       this.partner.maxHp = p.maxHp;
       this.partner.hasGuitar = p.hasGuitar;
@@ -927,6 +956,7 @@
             this._guestWasDead = true;
             this.remoteHp = 0;
             this.remoteDead = true;
+            if (this.partner) this.partner.luz = 0;
             this.remoteFallT = 0;
             this.remote = null;
             this.deaths++;
@@ -1080,7 +1110,14 @@
         const byId = new Map();
         this.enemies.forEach((e) => { if (e._id !== undefined) byId.set(e._id, e); });
         m.en.forEach((a) => {
-          const e = byId.get(a[0]);
+          let e = byId.get(a[0]);
+          if (!e && a[5]) {
+            // vampiro invocado por el jefe: se crea aca con el mismo id
+            e = new G.Enemy(a[5], a[1], a[2]);
+            e._id = a[0]; e._summoned = true;
+            this.enemies.push(e);
+            byId.set(a[0], e);
+          }
           if (!e) return;
           e.x = a[1]; e.y = a[2]; e.hp = a[3]; e.dead = !!a[4];
           e.t = (e.t || 0) + 1;
@@ -1151,7 +1188,7 @@
       const guestPapota = (this.remotePapota > 0);
       if (m.proj) {
         const pr = m.proj;
-        this.projectiles.push({ x: pr.x, y: pr.y, vx: pr.vx, vy: pr.vy, r: pr.r, life: pr.life, dmg: pr.dmg, friendly: true, wave: true, color: pr.color, pierce: pr.pierce, dir: pr.dir, waveT: 0 });
+        this.projectiles.push({ x: pr.x, y: pr.y, vx: pr.vx, vy: pr.vy, r: pr.r, life: pr.life, dmg: pr.dmg, friendly: true, wave: true, color: pr.color, pierce: pr.pierce, dir: pr.dir, waveT: 0, guest: true });
         G.Audio.sfx('orb');
       }
       const bx = sx, by = sy;
@@ -1277,7 +1314,7 @@
         for (let i = this.projectiles.length - 1; i >= 0; i--) {
           const pr = this.projectiles[i];
           if (pr.friendly) continue;
-          if (Math.hypot((pr.x || 0) - (rp.x + rp.w / 2), (pr.y || 0) - (rp.y + rp.h / 2)) < (pr.r || 6) + 12) {
+          if (Math.hypot((pr.x || 0) - (rp.x + rp.w / 2), (pr.y || 0) - (rp.y + rp.h / 2)) < (pr.explodes ? (pr.blastR || 46) : (pr.r || 6) + 12)) {
             this.projectiles.splice(i, 1);
             this.remoteHp = Math.max(0, this.remoteHp - (pr.dmg || 1));
             G.Net.send({ t: 'hp', hp: this.remoteHp });
@@ -1322,7 +1359,7 @@
       this.netAcc++;
       if (this.netAcc >= 2) {
         this.netAcc = 0;
-        const en = this.enemies.filter((e) => !(e.dead && e.kind !== 'boss')).map((e) => [e._id || 0, Math.round(e.x * 10) / 10, Math.round(e.y * 10) / 10, Math.round(e.hp), e.dead ? 1 : 0]);
+        const en = this.enemies.filter((e) => !(e.dead && e.kind !== 'boss')).map((e) => [e._id || 0, Math.round(e.x * 10) / 10, Math.round(e.y * 10) / 10, Math.round(e.hp), e.dead ? 1 : 0, e.type]);
         // leyendas del daño del invitado: el host las manda y el cliente las muestra
         const pop = this._pendingPops || []; this._pendingPops = [];
         const pick = this.pickups.map((k) => (k.taken ? '1' : '0')).join('');
@@ -1389,13 +1426,13 @@
       }
       if (this.dialogueT > 0) this.dialogueT--;
       if (this.bannerT > 0) this.bannerT--;
-      // instrumentos: el guest también alterna guitarra, bajo y puño
+      // instrumentos: el guest también alterna guitarra, bajo y puño (sin disparar al cambiar)
       const sw = (target) => {
         if (target === 1 && !p.hasGuitar) return;
         if (target === 2 && !p.hasBass) return;
         p.weapon = target;
+        G.Save.data.weapon = target; G.Save.write();
         G.freqMode = target;
-        p.forceAttack = true;
         G.Audio.sfx('weapon');
       };
       if (In.pressed('weapon1')) {
@@ -1504,6 +1541,8 @@
       for (let i = this.projectiles.length - 1; i >= 0; i--) {
         const pr = this.projectiles[i];
         pr.x += pr.vx; pr.y += pr.vy; pr.life--;
+        // al salir de tu pantalla, el disparo se destruye y no sigue vivo fuera de vista
+        if (pr.friendly && (pr.x < this.cam.x - pr.r || pr.x > this.cam.x + G.W + pr.r || pr.y < this.cam.y - pr.r || pr.y > this.cam.y + G.H + pr.r)) { this.projectiles.splice(i, 1); continue; }
         if (!pr.trail) pr.trail = [];
         pr.trail.push({ x: pr.x, y: pr.y });
         if (pr.trail.length > 14) pr.trail.shift();
@@ -1671,7 +1710,10 @@
       const bestTime = prev.bestTime ? Math.min(prev.bestTime, secs) : secs;
       const hasVin = !!(prev.vinilo || this.gotVinilo || (G.Save.data.vinilos && G.Save.data.vinilos[this.levelIndex]));
       G.Save.data.records[this.levelIndex] = { rank: bestRank, bestTime: bestTime, vinilo: hasVin };
-      G.Save.data.totalLuz = (G.Save.data.totalLuz || 0) + luz;
+      // la luz actual se guarda para el proximo nivel: no se suma al total, sigue siendo tuya
+      G.Save.data.luz = luz;
+      G.Save.data.personaje = this.player.ci;
+      G.Save.data.weapon = this.player.weapon;
       G.Save.data.best = Math.max(G.Save.data.best || 0, luz);
       G.Save.data.level = Math.max(G.Save.data.level || 0, this.levelIndex + 1);
       G.Save.write();
@@ -1688,7 +1730,10 @@
       const bestTime = prev.bestTime ? Math.min(prev.bestTime, secs) : secs;
       const hasVin = !!(prev.vinilo || this.gotVinilo || (G.Save.data.vinilos && G.Save.data.vinilos[this.levelIndex]));
       G.Save.data.records[this.levelIndex] = { rank: bestRank, bestTime: bestTime, vinilo: hasVin };
-      G.Save.data.totalLuz = (G.Save.data.totalLuz || 0) + luz;
+      // la luz actual se guarda para el proximo nivel: no se suma al total, sigue siendo tuya
+      G.Save.data.luz = luz;
+      G.Save.data.personaje = this.player.ci;
+      G.Save.data.weapon = this.player.weapon;
       G.Save.data.best = Math.max(G.Save.data.best || 0, luz);
       G.Save.data.level = Math.max(G.Save.data.level || 0, this.levelIndex + 1);
       if (this.online) {
@@ -1847,7 +1892,7 @@
 
       this.drawHUD(ctx);
       if (this.cheatNoticeT > 0) {
-        const on = G.cheatNotice === 'on';
+        const on = this.cheatNoticeOn;
         G.textShadow(ctx, on ? '¡TRUCO VOYCONELCHOFER ACTIVADO!' : 'TRUCO DESACTIVADO', G.W / 2, G.H / 2, 10, on ? '#ffe08a' : '#9be6a0', 'center', 'rgba(0,0,0,0.8)');
       }
       if (this.online) this.drawNetHUD(ctx);
@@ -2073,76 +2118,101 @@
         ctx.restore();
         return;
       } else if (e.kind === 'parasito') {
-        // murciélago vampiro: aletea al volar; cuando escapa (naranja), aletea más rápido
+        // Murcielago vampiro: alas grandes con muescas. Se dibuja mas grande que su caja (12x12)
+        // para que se vean alas, orejas, colmillos y sangre. La caja de pelea no cambia.
         ctx.save();
         const cxp = e.x + e.w / 2, cyp = e.y + e.h / 2;
+        const dir = e.dir || 1;
         const flapSpeed = e.fleeing > 0 ? 5 : 11;
-        const flap = Math.sin(e.t / flapSpeed * Math.PI) * 3;
+        const flap = Math.sin(e.t / flapSpeed * Math.PI) * 4;
         const flee = e.fleeing > 0;
-        const wingTipX = e.w / 2 + 9, wingTipY = -2 - flap;
-        const wingCol = flee ? '#5c2e12' : '#241832';
-        const wingCol2 = flee ? '#8a4c20' : '#3a2650';
-        const bodyCol = flee ? '#ff8a4c' : '#332350';
-        const bodyCol2 = flee ? '#ffb37a' : '#4a3566';
+        const wingCol = flee ? '#5c2e12' : '#1c1230';
+        const wingCol2 = flee ? '#9a5520' : '#46306a';
+        const bodyCol = flee ? '#ff8a4c' : '#2c1c48';
+        const bodyCol2 = flee ? '#ffb37a' : '#55407e';
+        // alas: salen del cuerpo, suben en V y bajan con muescas. Una por lado.
         for (let s = -1; s <= 1; s += 2) {
-          const tipX = cxp + s * wingTipX, tipY = cyp + wingTipY;
+          const tipX = cxp + s * 17, tipY = cyp - 7 - flap;
           ctx.fillStyle = wingCol;
           ctx.beginPath();
-          ctx.moveTo(cxp + s * 3, cyp - 2);
+          ctx.moveTo(cxp + s * 2, cyp - 2);
+          ctx.lineTo(cxp + s * 8, cyp - 6 - flap * 0.5);
           ctx.lineTo(tipX, tipY);
-          ctx.lineTo(cxp + s * (wingTipX - 2), cyp + 4 + (flap < 0 ? 1 : 0));
-          ctx.lineTo(cxp + s * (wingTipX - 5), cyp + 2);
-          ctx.lineTo(cxp + s * (wingTipX - 7), cyp + 5 + (flap < 0 ? 1 : 0));
-          ctx.lineTo(cxp + s * 5, cyp + 3);
-          ctx.lineTo(cxp + s * 4, cyp + 5);
+          ctx.lineTo(cxp + s * 13, cyp + 2 - flap * 0.3);
+          ctx.lineTo(cxp + s * 15, cyp + 3);
+          ctx.lineTo(cxp + s * 11, cyp + 6);
+          ctx.lineTo(cxp + s * 12, cyp + 8);
+          ctx.lineTo(cxp + s * 7, cyp + 7);
+          ctx.lineTo(cxp + s * 7, cyp + 9);
+          ctx.lineTo(cxp + s * 3, cyp + 6);
           ctx.closePath(); ctx.fill();
           ctx.fillStyle = wingCol2;
           ctx.beginPath();
           ctx.moveTo(cxp + s * 3, cyp - 1);
           ctx.lineTo(tipX, tipY + 1);
-          ctx.lineTo(cxp + s * (wingTipX - 3), cyp + 3 + (flap < 0 ? 1 : 0));
-          ctx.lineTo(cxp + s * (wingTipX - 6), cyp + 1);
-          ctx.lineTo(cxp + s * 5, cyp);
+          ctx.lineTo(cxp + s * 13, cyp + 2);
+          ctx.lineTo(cxp + s * 10, cyp + 5);
+          ctx.lineTo(cxp + s * 6, cyp + 4);
           ctx.closePath(); ctx.fill();
-          ctx.strokeStyle = '#120b20'; ctx.lineWidth = 1.5;
-          ctx.beginPath(); ctx.moveTo(cxp + s * 4, cyp); ctx.lineTo(tipX, tipY); ctx.stroke();
+          ctx.strokeStyle = '#0d0818'; ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cxp + s * 2, cyp - 1);
+          ctx.lineTo(cxp + s * 9, cyp - 4 - flap * 0.5);
+          ctx.lineTo(tipX, tipY);
+          ctx.stroke();
         }
-        // patitas colgando
-        ctx.fillStyle = '#120b20';
-        ctx.fillRect(Math.round(cxp - 4), Math.round(cyp + 5), 2, 3);
-        ctx.fillRect(Math.round(cxp + 2), Math.round(cyp + 5), 2, 3);
-        // cuerpo y cabeza (los ojos van en la dirección de vuelo)
-        const hx = cxp + (e.dir || 1) * 1;
+        // patitas colgando con garras
+        ctx.fillStyle = '#0d0818';
+        ctx.fillRect(Math.round(cxp - 4), Math.round(cyp + 5), 2, 4);
+        ctx.fillRect(Math.round(cxp + 2), Math.round(cyp + 5), 2, 4);
+        ctx.fillRect(Math.round(cxp - 5), Math.round(cyp + 9), 3, 1);
+        ctx.fillRect(Math.round(cxp + 2), Math.round(cyp + 9), 3, 1);
+        // cuerpo y cabeza: dos partes pegadas, no un solo circulo
         ctx.fillStyle = bodyCol;
-        ctx.beginPath(); ctx.arc(cxp, cyp, e.w / 2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(cxp, cyp + 1, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(cxp + dir, cyp - 2, 5, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = bodyCol2;
-        ctx.beginPath(); ctx.arc(cxp, cyp + 1, e.w / 2 - 2, 0, Math.PI * 2); ctx.fill();
-        // orejas puntiagudas
-        ctx.fillStyle = bodyCol;
-        ctx.beginPath();
-        ctx.moveTo(hx - 5, cyp - 3); ctx.lineTo(hx - 4, cyp - 8); ctx.lineTo(hx - 1, cyp - 4);
-        ctx.closePath(); ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(hx + 5, cyp - 3); ctx.lineTo(hx + 4, cyp - 8); ctx.lineTo(hx + 1, cyp - 4);
-        ctx.closePath(); ctx.fill();
-        // hocico oscuro
+        ctx.beginPath(); ctx.arc(cxp + dir, cyp - 2, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(Math.round(cxp - 3), Math.round(cyp + 2), 6, 3);
+        // orejas puntiagudas altas, con interior rosado
+        for (let s = -1; s <= 1; s += 2) {
+          ctx.fillStyle = bodyCol;
+          ctx.beginPath();
+          ctx.moveTo(cxp + dir + s * 4, cyp - 4);
+          ctx.lineTo(cxp + dir + s * 5, cyp - 10);
+          ctx.lineTo(cxp + dir + s * 1, cyp - 5);
+          ctx.closePath(); ctx.fill();
+          ctx.fillStyle = '#d94f70';
+          ctx.beginPath();
+          ctx.moveTo(cxp + dir + s * 4, cyp - 5);
+          ctx.lineTo(cxp + dir + s * 4 + s, cyp - 8);
+          ctx.lineTo(cxp + dir + s * 2, cyp - 5);
+          ctx.closePath(); ctx.fill();
+        }
+        // hocico oscuro abierto
         ctx.fillStyle = '#120b20';
-        ctx.fillRect(Math.round(hx - 2), Math.round(cyp + 1), 5, 2);
-        // ojos rojos
+        ctx.fillRect(Math.round(cxp + dir - 3), Math.round(cyp), 6, 3);
+        // ojos rojos grandes
         ctx.fillStyle = '#ff3040';
-        ctx.fillRect(Math.round(hx - 4), Math.round(cyp - 2), 2, 2);
-        ctx.fillRect(Math.round(hx + 2), Math.round(cyp - 2), 2, 2);
-        ctx.fillStyle = '#ffd9d9';
-        ctx.fillRect(Math.round(hx - 4), Math.round(cyp - 2), 1, 1);
-        ctx.fillRect(Math.round(hx + 2), Math.round(cyp - 2), 1, 1);
-        // colmillos blancos
+        ctx.fillRect(Math.round(cxp + dir - 4), Math.round(cyp - 4), 3, 3);
+        ctx.fillRect(Math.round(cxp + dir + 2), Math.round(cyp - 4), 3, 3);
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(Math.round(hx - 2), Math.round(cyp + 3), 2, 2);
-        ctx.fillRect(Math.round(hx + 1), Math.round(cyp + 3), 2, 2);
-        // gota de sangre bajo un colmillo
+        ctx.fillRect(Math.round(cxp + dir - 4), Math.round(cyp - 4), 1, 1);
+        ctx.fillRect(Math.round(cxp + dir + 2), Math.round(cyp - 4), 1, 1);
+        // colmillos blancos grandes, hacia abajo
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(cxp + dir - 3, cyp + 2); ctx.lineTo(cxp + dir - 1, cyp + 2); ctx.lineTo(cxp + dir - 2, cyp + 6);
+        ctx.closePath(); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(cxp + dir + 1, cyp + 2); ctx.lineTo(cxp + dir + 3, cyp + 2); ctx.lineTo(cxp + dir + 2, cyp + 6);
+        ctx.closePath(); ctx.fill();
+        // sangre: gota que cae de un colmillo y mancha en la boca
         ctx.fillStyle = '#c41e30';
-        ctx.fillRect(Math.round(hx + 1), Math.round(cyp + 5), 1, 2);
-        if (e.flash > 0) { ctx.globalAlpha = e.flash / 8; ctx.fillStyle = '#ffffff'; ctx.fillRect(e.x - 3, e.y - 3, e.w + 6, e.h + 6); ctx.globalAlpha = 1; }
+        ctx.fillRect(Math.round(cxp + dir - 1), Math.round(cyp + 3), 1, 2);
+        ctx.beginPath(); ctx.arc(cxp + dir + 2, cyp + 7 + Math.sin(e.t * 0.15) * 1, 2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(Math.round(cxp + dir - 2), Math.round(cyp + 1), 4, 1);
+        if (e.flash > 0) { ctx.globalAlpha = e.flash / 8; ctx.fillStyle = '#ffffff'; ctx.fillRect(e.x - 9, e.y - 9, e.w + 18, e.h + 18); ctx.globalAlpha = 1; }
         ctx.restore();
         return;
       } else if (e.kind === 'maniqui') {
@@ -2240,19 +2310,42 @@
         sp = G.Sprites.ojo;
         idx = e.flash > 0 ? 2 : (Math.floor(e.t / 30) % 4 === 3 ? 2 : 1);
       } else {
-        sp = G.Sprites.boss;
-        idx = e.state === 'jump' ? 3 : (e.flash > 0 ? 2 : Math.floor(e.t / 22) % 2);
+        // el jefe final usa la masa viscosa de la foto; los demás jefes conservan su sprite
+        sp = (e.type === 'A') ? G.Sprites.blob : G.Sprites.boss;
+        if (e.type === 'A') {
+          // frames de la foto: 0 idle, 1 base, 2 burbujas, 3 brazos, 4 derretido (1 solo cuadro al recibir golpe que daña)
+          if (e.state === 'jump') idx = 2;
+          else if (e.flash >= 8) idx = 4;
+          else if (e.state === 'summon' || e.state === 'crush') idx = 3;
+          else idx = Math.floor(e.t / 22) % 2;
+        } else {
+          idx = e.state === 'jump' ? 3 : (e.flash > 0 ? 2 : Math.floor(e.t / 22) % 2);
+        }
       }
       const img = sp.frames[Math.min(idx, sp.frames.length - 1)];
+      const isFinalBoss = e.kind === 'boss' && e.type === 'A';
+      // Dibujo anclado como el original (76 px sobre los pies); la masa de la foto es 92x96, el jefe B/C/Z 88x92
+      const bossScale = isFinalBoss ? (144 / 92) : 1;
+      // SOLO el jefe final (foto): si su foto no cargo, se dibuja la masa verde simple.
+      // Los demas enemigos (ojo incluido) se dibujan SIEMPRE con su sprite, como antes.
+      const imgReady = !isFinalBoss || !!(img && img.complete && img.naturalWidth > 0);
+      const imgW = imgReady ? Math.round(img.width * bossScale) : 144;
+      const imgH = imgReady ? Math.round(img.height * bossScale) : 150;
       const cx = e.x + e.w / 2;
       let ax, ay;
-      if (e.kind === 'cenizo') { ax = cx - img.width / 2; ay = e.y + e.h - 22; }
-      else if (e.kind === 'boss') { ax = cx - img.width / 2; ay = e.y + e.h - 76; }
-      else { ax = cx - img.width / 2; ay = e.y + e.h / 2 - img.height / 2; }
+      if (e.kind === 'cenizo') { ax = cx - imgW / 2; ay = e.y + e.h - 22; }
+      else if (e.kind === 'boss') { ax = cx - imgW / 2; ay = isFinalBoss ? e.y + e.h - 76 * bossScale : e.y + e.h - 76; }
+      else { ax = cx - imgW / 2; ay = e.y + e.h / 2 - imgH / 2; }
       const flip = e.kind === 'cenizo' ? e.dir < 0 : e.dir < 0;
       ctx.save();
+      ctx.globalAlpha = 1;
       if (flip) { ctx.translate(Math.round(cx), 0); ctx.scale(-1, 1); ctx.translate(-Math.round(cx), 0); }
-      ctx.drawImage(img, Math.round(ax), Math.round(ay));
+      if (imgReady) {
+        ctx.drawImage(img, Math.round(ax), Math.round(ay), imgW, imgH);
+      } else if (isFinalBoss && sp.fallback) {
+        // la foto todavia no cargo: masa verde de respaldo (el jefe nunca queda invisible)
+        ctx.drawImage(sp.fallback, Math.round(ax), Math.round(ay), imgW, imgH);
+      }
       ctx.restore();
       if (e.kind === 'ojo') G.Sprites.glow(ctx, sp.glow, cx, e.y + e.h / 2, 46, 0.3);
       if (e.kind === 'ojo' && e.shootCd < 30) {
@@ -2267,9 +2360,11 @@
         ctx.restore();
       }
       if (e.kind === 'polilla') G.Sprites.glow(ctx, sp.glow, cx, e.y + e.h / 2, 34, 0.22);
-      if (e.kind === 'boss') {
+      if (e.kind === 'boss' && !isFinalBoss) {
+        // los demas jefes conservan su brillo y su circulo. El jefe final NO lleva circulos de nada:
+        // ni borde grande, ni anillo de ventana, ni anillo de escudo, ni halo de disparos. Solo su sprite.
         G.Sprites.glow(ctx, sp.glow, cx, e.y + 44, 150, 0.35);
-        const tcol = e.type === 'C' ? '#7cf0ff' : (e.type === 'Z' ? '#ff6b6b' : (e.type === 'A' ? '#b48cff' : '#ff9a5c'));
+        const tcol = e.type === 'C' ? '#7cf0ff' : (e.type === 'Z' ? '#ff6b6b' : '#ff9a5c');
         ctx.save();
         ctx.globalAlpha = 0.22;
         ctx.fillStyle = tcol;
@@ -2286,7 +2381,7 @@
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = e.flash / 12;
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(ax, ay, img.width, img.height);
+        ctx.fillRect(ax, ay, imgW, imgH);
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = 'source-over';
       }
@@ -2324,10 +2419,43 @@
       });
     },
 
+    explodeBall(x, y, pr) {
+      // explosion de bola pesada: dana a todo lo que este dentro del radio
+      const blastR = (pr && pr.blastR) || 46;
+      const dmg = (pr && pr.dmg) || 1;
+      this.particles.burst(x, y, 30, '#ff9a5c', 4, { glow: true });
+      this.particles.burst(x, y, 16, '#ffd07a', 2.6, { grav: 0 });
+      G.game.shake = Math.max(G.game.shake || 0, 0.7);
+      G.Audio.sfx('slam');
+      const p = this.player;
+      if (p && !p.dead) {
+        const d = Math.hypot(x - (p.x + p.w / 2), y - (p.y + p.h / 2));
+        if (d < blastR) p.hurt(dmg, x, true);
+      }
+      if (this.online && this.isHost && this.partner && !this.partner.dead && this.remoteHp > 0) {
+        const rp = this.partner;
+        const d2 = Math.hypot(x - (rp.x + rp.w / 2), y - (rp.y + rp.h / 2));
+        if (d2 < blastR) {
+          this.remoteHp = Math.max(0, this.remoteHp - dmg);
+          G.Net.send({ t: 'hp', hp: this.remoteHp });
+          rp.iframes = 70;
+          if (this.remoteHp <= 0) {
+            this.remoteDead = true; this.remoteFallT = 0; this.remote = null;
+            this.deaths++;
+            G.Audio.sfx('lose');
+            this.dialogue('¡TU COMPAÑERO CAYÓ!', 90);
+          }
+        }
+      }
+    },
+
     drawProjectiles(ctx) {
       this.projectiles.forEach((pr) => {
-        const g = pr.color === '#ffcf6a' || pr.friendly ? G.Sprites.glowYellow : G.Sprites.glowPurple;
-        G.Sprites.glow(ctx, g, pr.x, pr.y, pr.r * 7, 0.6);
+        // las bolas viscosas del jefe no llevan halo: se dibujan como gotas de su masa (abajo)
+        if (!(pr.explodes && !pr.friendly)) {
+          const g = pr.color === '#ffcf6a' || pr.friendly ? G.Sprites.glowYellow : G.Sprites.glowPurple;
+          G.Sprites.glow(ctx, g, pr.x, pr.y, pr.r * 7, 0.6);
+        }
         // estela: guarda las posiciones pasadas y dibuja un rastro que se apaga atrás
         if (pr.friendly) {
           const vrT = Math.max(1.5, pr.r * 0.75);
@@ -2351,8 +2479,55 @@
             ctx.restore();
           }
         }
+        if (pr.explodes && !pr.friendly) {
+          // bola de liquido viscoso: gota verde como el cuerpo del jefe, con brillo humedo y cola que chorrea
+          const br = pr.r * 1.5;                       // radio visible de la gota
+          const px0 = Math.round(pr.x), py0 = Math.round(pr.y);
+          const wob = Math.sin((pr.x + pr.y) * 0.35) * 1.2; // temblor gelatinoso al moverse
+          ctx.save();
+          ctx.translate(px0, py0);
+          // cola viscosa hacia atras (en contra de la velocidad): chorrea, no es una esfera dura
+          const sp = Math.hypot(pr.vx || 0, pr.vy || 0) || 1;
+          const bx = -(pr.vx || 0) / sp, by = -(pr.vy || 0) / sp;
+          const tailL = br * (1.3 + Math.min(1.4, sp * 0.18));
+          ctx.strokeStyle = '#2e5a44';
+          ctx.lineWidth = Math.max(2, br * 0.55);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.quadraticCurveTo(bx * tailL * 0.5, by * tailL * 0.5 + Math.sin((pr.x - pr.y) * 0.4) * 2, bx * tailL, by * tailL);
+          ctx.stroke();
+          ctx.fillStyle = '#2e5a44';
+          ctx.beginPath(); ctx.arc(bx * tailL, by * tailL, Math.max(1.5, br * 0.28), 0, Math.PI * 2); ctx.fill();
+          // cuerpo de la gota: elipse blanda (se deforma con el movimiento)
+          ctx.fillStyle = '#355f4a';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, br * (1 + wob * 0.06), br * (1 - wob * 0.06), Math.atan2(pr.vy || 0, pr.vx || 1), 0, Math.PI * 2);
+          ctx.fill();
+          // sombra de abajo y luz de arriba, como la masa
+          ctx.globalAlpha = 0.55;
+          ctx.fillStyle = '#1d3a2c';
+          ctx.beginPath(); ctx.ellipse(0, br * 0.38, br * 0.72, br * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.globalAlpha = 1;
+          // nucleo gelatinoso palido (no de fuego): centro mas claro como el pecho del jefe
+          ctx.fillStyle = '#7fae8a';
+          ctx.beginPath(); ctx.arc(0, br * 0.08, br * 0.42, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#a9cbb2';
+          ctx.beginPath(); ctx.arc(0, br * 0.08, br * 0.24, 0, Math.PI * 2); ctx.fill();
+          // brillo humedo arriba a la izquierda
+          ctx.fillStyle = '#dff3e2';
+          ctx.beginPath(); ctx.arc(-br * 0.38, -br * 0.42, Math.max(1, br * 0.18), 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.arc(-br * 0.42, -br * 0.47, Math.max(0.7, br * 0.09), 0, Math.PI * 2); ctx.fill();
+          // gotitas que se despegan atras
+          ctx.fillStyle = '#355f4a';
+          ctx.beginPath(); ctx.arc(bx * tailL * 0.55 - by * br * 0.5, by * tailL * 0.55 + bx * br * 0.5, Math.max(1, br * 0.14), 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(bx * tailL * 0.8 + by * br * 0.45, by * tailL * 0.8 - bx * br * 0.45, Math.max(1, br * 0.11), 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+          return;
+        }
         ctx.fillStyle = pr.color;
-        const vr = Math.max(1.5, pr.r * 0.75); // círculo visible un poco más grande; el radio sigue igual para no cambiar los golpes
+        const vr = Math.max(1.5, pr.r * 0.75); // circulo visible un poco mas grande; el radio sigue igual para no cambiar los golpes
         ctx.beginPath(); ctx.arc(Math.round(pr.x), Math.round(pr.y), vr, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#fff';
         ctx.beginPath(); ctx.arc(Math.round(pr.x), Math.round(pr.y), Math.max(1, vr * 0.35), 0, Math.PI * 2); ctx.fill();
